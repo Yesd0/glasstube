@@ -18,7 +18,7 @@ import com.glasstube.app.MainActivity
 class PlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
-    private var player: ExoPlayer? = null
+    private var exoPlayer: ExoPlayer? = null
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
@@ -28,12 +28,12 @@ class PlaybackService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
 
-        val exoPlayer = ExoPlayer.Builder(this)
+        val createdPlayer = ExoPlayer.Builder(this)
             .setMediaSourceFactory(StreamMediaSourceFactory(this))
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .build()
-        player = exoPlayer
+        exoPlayer = createdPlayer
 
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -45,7 +45,7 @@ class PlaybackService : MediaSessionService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        mediaSession = MediaSession.Builder(this, exoPlayer)
+        mediaSession = MediaSession.Builder(this, createdPlayer)
             .setSessionActivity(sessionActivity)
             .build()
     }
@@ -67,7 +67,7 @@ class PlaybackService : MediaSessionService() {
             release()
             mediaSession = null
         }
-        player = null
+        exoPlayer = null
         super.onDestroy()
     }
 }

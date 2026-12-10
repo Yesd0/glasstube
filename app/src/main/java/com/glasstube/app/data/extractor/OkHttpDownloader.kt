@@ -55,12 +55,12 @@ class OkHttpDownloader(
             okRequestBuilder.method(method, null)
         }
 
-        client.newCall(okRequestBuilder.build()).execute().use { response ->
+        return client.newCall(okRequestBuilder.build()).execute().use { response ->
             if (response.code == 429) {
                 throw ReCaptchaException("reCAPTCHA challenge or rate limit encountered", url)
             }
             val bodyString = response.body.string()
-            return Response(
+            Response(
                 response.code,
                 response.message,
                 response.headers.toMultimap(),

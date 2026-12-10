@@ -237,7 +237,11 @@ private fun GlassTubeRoot(
                         onLoadMore = viewModel::loadMoreExplore,
                         onRetry = {
                             val active = exploreState.activeQuery
-                            if (active.isNullOrBlank()) viewModel.loadExploreFeed() else viewModel.submitSearch(active)
+                            if (active == null || active.isBlank()) {
+                                viewModel.loadExploreFeed()
+                            } else {
+                                viewModel.submitSearch(active)
+                            }
                         }
                     )
                 }

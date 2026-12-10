@@ -82,7 +82,7 @@ class VideoDownloadWorker(
             var stageIndex = 0
             var cumulativeBytes = 0L
 
-            if (videoFile != null && !streamVideoUrl.isNullOrBlank()) {
+            if (videoFile != null && streamVideoUrl != null && streamVideoUrl.isNotBlank()) {
                 val stageBytes = downloadFile(
                     url = streamVideoUrl,
                     target = videoFile,
@@ -103,7 +103,7 @@ class VideoDownloadWorker(
                 stageIndex++
             }
 
-            if (audioFile != null && !streamAudioUrl.isNullOrBlank()) {
+            if (audioFile != null && streamAudioUrl != null && streamAudioUrl.isNotBlank()) {
                 val stageBytes = downloadFile(
                     url = streamAudioUrl,
                     target = audioFile,

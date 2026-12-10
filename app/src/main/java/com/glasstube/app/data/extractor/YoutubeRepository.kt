@@ -18,6 +18,7 @@ import org.schabi.newpipe.extractor.channel.ChannelInfoItem
 import org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo
 import org.schabi.newpipe.extractor.channel.tabs.ChannelTabs
 import org.schabi.newpipe.extractor.kiosk.KioskInfo
+import org.schabi.newpipe.extractor.linkhandler.ListLinkHandler
 import org.schabi.newpipe.extractor.localization.ContentCountry
 import org.schabi.newpipe.extractor.localization.Localization
 import org.schabi.newpipe.extractor.search.SearchInfo
@@ -123,7 +124,7 @@ class YoutubeRepository(
         ensureInitialized()
         val service = ServiceList.YouTube
         val channelInfo = ChannelInfo.getInfo(service, channelUrl)
-        val tabs = channelInfo.tabs.orEmpty()
+        val tabs: List<ListLinkHandler> = channelInfo.tabs ?: emptyList()
         val videosTab = tabs.firstOrNull { tab ->
             tab.contentFilters.contains(ChannelTabs.VIDEOS)
         } ?: tabs.firstOrNull()
