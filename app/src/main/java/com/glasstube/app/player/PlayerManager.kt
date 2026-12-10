@@ -1,0 +1,431 @@
+package com.glasstube.app.player
+
+import android.content.ComponentName
+import android.content.Context
+import android.net.Uri
+import android.os.Bundle
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.glasstube.app.data.extractor.AudioStreamOption
+import com.glasstube.app.data.extractor.VideoDetails
+import com.glasstube.app.data.extractor.VideoStreamOption
+import com.glasstube.app.data.extractor.YoutubeRepository
+import com.glasstube.app.data.local.DownloadEntity
+import com.glasstube.app.data.local.WatchHistoryDao
+import com.glasstube.app.data.local.WatchHistoryEntity
+import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.MoreExecutors
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.io.File
+
+data class PlayerUiState(
+    val activeVideo: VideoDetails? = null,
+    val offlineDownload: DownloadEntity? = null,
+    val selectedQuality: VideoStreamOption? = null,
+    val selectedAudio: AudioStreamOption? = null,
+    val isAudioOnly: Boolean = false,
+    val isOffline: Boolean = false,
+    val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
+    val isLoadingStream: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val isExpanded: Boolean = false,
+    val isFullscreen: Boolean = false,
+    val isInPipMode: Boolean = false,
+    val errorMessage: String? = null
+) {
+    val hasActiveSession: Boolean
+        get() = activeVideo != null || offlineDownload != null || isLoadingStream
+
+    val displayTitle: String
+        get() = activeVideo?.title ?: offlineDownload?.title.orEmpty()
+
+    val displayChannel: String
+        get() = activeVideo?.channelName ?: offlineDownload?.channelName.orEmpty()
+
+    val displayThumbnail: String
+        get() = activeVideo?.thumbnailUrl ?: offlineDownload?.thumbnailUrl.orEmpty()
+}
+
+/**
+ * Coordinates MediaController lifecycle, quality switching, audio-only mode,
+ * resume-position tracking in Room, and offline file playback.
+ */
+class PlayerManager(
+    context: Context,
+    private val repository: YoutubeRepository,
+    private val watchHistoryDao: WatchHistoryDao
+) {
+    private val appContext = context.applicationContext
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private val _uiState = MutableStateFlow(PlayerUiState())
+    val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
+
+    private val _controllerFlow = MutableStateFlow<MediaController?>(null)
+    val controllerFlow: StateFlow<MediaController?> = _controllerFlow.asStateFlow()
+
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+    private var pendingMediaItem: Pair<MediaItem, Long>? = null
+    private var streamLoadJob: Job? = null
+    private var progressTickerJob: Job? = null
+    private var lastPersistedAtMs: Long = 0L
+
+    private val playerListener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            _uiState.update { it.copy(isPlaying = isPlaying) }
+            if (isPlaying) {
+                startProgressTicker()
+            } else {
+                progressTickerJob?.cancel()
+                persistCurrentPosition()
+            }
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            val buffering = playbackState == Player.STATE_BUFFERING
+            val duration = _controllerFlow.value?.duration?.takeIf { it > 0 }
+                ?: _uiState.value.durationMs
+            _uiState.update { it.copy(isBuffering = buffering, durationMs = duration) }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            _uiState.update {
+                it.copy(
+                    isBuffering = false,
+                    errorMessage = error.localizedMessage ?: "Playback failed"
+                )
+            }
+        }
+    }
+
+    init {
+        connectController()
+    }
+
+    private fun connectController() {
+        val token = SessionToken(appContext, ComponentName(appContext, PlaybackService::class.java))
+        val future = MediaController.Builder(appContext, token).buildAsync()
+        controllerFuture = future
+        future.addListener({
+            val controller = runCatching { future.get() }.getOrNull() ?: return@addListener
+            controller.addListener(playerListener)
+            _controllerFlow.value = controller
+            pendingMediaItem?.let { (item, startPos) ->
+                pendingMediaItem = null
+                startMediaItem(controller, item, startPos)
+            }
+        }, MoreExecutors.directExecutor())
+    }
+
+    fun playVideo(videoUrl: String, audioOnly: Boolean = _uiState.value.isAudioOnly) {
+        streamLoadJob?.cancel()
+        _uiState.update {
+            it.copy(
+                isLoadingStream = true,
+                isExpanded = true,
+                isOffline = false,
+                offlineDownload = null,
+                errorMessage = null
+            )
+        }
+
+        streamLoadJob = scope.launch {
+            runCatching {
+                val details = repository.fetchVideoDetails(videoUrl)
+                val history = watchHistoryDao.getByUrl(details.url)
+                val resumeMs = history?.positionMs?.takeIf {
+                    it > 3_000L && (details.durationSeconds <= 0L || it < details.durationSeconds * 1000L - 8_000L)
+                } ?: 0L
+
+                val defaultQuality = pickDefaultQuality(details.videoStreams)
+                val defaultAudio = details.audioStreams.firstOrNull()
+
+                watchHistoryDao.upsert(
+                    WatchHistoryEntity(
+                        videoUrl = details.url,
+                        title = details.title,
+                        channelName = details.channelName,
+                        channelUrl = details.channelUrl,
+                        thumbnailUrl = details.thumbnailUrl,
+                        durationSeconds = details.durationSeconds,
+                        positionMs = resumeMs,
+                        watchedAt = System.currentTimeMillis()
+                    )
+                )
+
+                val mediaItem = buildRemoteMediaItem(
+                    details = details,
+                    quality = defaultQuality,
+                    audio = defaultAudio,
+                    audioOnly = audioOnly
+                )
+
+                _uiState.update {
+                    it.copy(
+                        activeVideo = details,
+                        selectedQuality = defaultQuality,
+                        selectedAudio = defaultAudio,
+                        isAudioOnly = audioOnly,
+                        isOffline = false,
+                        isLoadingStream = false,
+                        durationMs = details.durationSeconds * 1000L,
+                        positionMs = resumeMs,
+                        errorMessage = null
+                    )
+                }
+                enqueueInController(mediaItem, resumeMs)
+            }.onFailure { throwable ->
+                _uiState.update {
+                    it.copy(
+                        isLoadingStream = false,
+                        errorMessage = throwable.localizedMessage ?: "Unable to extract YouTube stream"
+                    )
+                }
+            }
+        }
+    }
+
+    fun playOffline(download: DownloadEntity) {
+        streamLoadJob?.cancel()
+        val videoUri = download.localVideoPath?.takeIf { File(it).exists() }?.let { Uri.fromFile(File(it)).toString() }
+        val audioUri = download.localAudioPath?.takeIf { File(it).exists() }?.let { Uri.fromFile(File(it)).toString() }
+
+        if (videoUri == null && audioUri == null) {
+            _uiState.update { it.copy(errorMessage = "Downloaded media file no longer exists on storage") }
+            return
+        }
+
+        val extras = Bundle().apply {
+            putBoolean(StreamMediaSourceFactory.EXTRA_IS_LOCAL, true)
+            putBoolean(StreamMediaSourceFactory.EXTRA_AUDIO_ONLY, download.isAudioOnly || videoUri == null)
+            putString(StreamMediaSourceFactory.EXTRA_VIDEO_URL, videoUri)
+            putString(StreamMediaSourceFactory.EXTRA_AUDIO_URL, audioUri)
+        }
+
+        val metadata = MediaMetadata.Builder()
+            .setTitle(download.title)
+            .setArtist(download.channelName)
+            .setArtworkUri(download.thumbnailUrl.takeIf { it.isNotBlank() }?.let(Uri::parse))
+            .build()
+
+        val primaryUri = videoUri ?: audioUri.orEmpty()
+        val mediaItem = MediaItem.Builder()
+            .setMediaId(download.videoUrl)
+            .setUri(primaryUri)
+            .setMediaMetadata(metadata)
+            .setRequestMetadata(MediaItem.RequestMetadata.Builder().setExtras(extras).build())
+            .build()
+
+        _uiState.update {
+            it.copy(
+                activeVideo = null,
+                offlineDownload = download,
+                selectedQuality = null,
+                selectedAudio = null,
+                isAudioOnly = download.isAudioOnly || videoUri == null,
+                isOffline = true,
+                isLoadingStream = false,
+                isExpanded = true,
+                durationMs = download.durationSeconds * 1000L,
+                positionMs = 0L,
+                errorMessage = null
+            )
+        }
+        enqueueInController(mediaItem, 0L)
+    }
+
+    fun selectQuality(option: VideoStreamOption) {
+        val details = _uiState.value.activeVideo ?: return
+        val currentPos = _controllerFlow.value?.currentPosition ?: _uiState.value.positionMs
+        val audio = _uiState.value.selectedAudio ?: details.audioStreams.firstOrNull()
+        val mediaItem = buildRemoteMediaItem(
+            details = details,
+            quality = option,
+            audio = audio,
+            audioOnly = false
+        )
+        _uiState.update {
+            it.copy(selectedQuality = option, isAudioOnly = false, errorMessage = null)
+        }
+        enqueueInController(mediaItem, currentPos)
+    }
+
+    fun toggleAudioOnly() {
+        val state = _uiState.value
+        val nextAudioOnly = !state.isAudioOnly
+        if (state.isOffline) {
+            val download = state.offlineDownload ?: return
+            val hasAudioTrack = !download.localAudioPath.isNullOrBlank()
+            val hasVideoTrack = !download.localVideoPath.isNullOrBlank()
+            if (nextAudioOnly && !hasAudioTrack) {
+                // Progressive offline MP4 still plays smoothly in background without rendering frames.
+                _uiState.update { it.copy(isAudioOnly = true) }
+                return
+            }
+            if (!nextAudioOnly && !hasVideoTrack) return
+            _uiState.update { it.copy(isAudioOnly = nextAudioOnly) }
+            return
+        }
+
+        val details = state.activeVideo ?: return
+        if (nextAudioOnly && details.audioStreams.isEmpty()) return
+        val currentPos = _controllerFlow.value?.currentPosition ?: state.positionMs
+        val mediaItem = buildRemoteMediaItem(
+            details = details,
+            quality = state.selectedQuality,
+            audio = state.selectedAudio ?: details.audioStreams.firstOrNull(),
+            audioOnly = nextAudioOnly
+        )
+        _uiState.update { it.copy(isAudioOnly = nextAudioOnly) }
+        enqueueInController(mediaItem, currentPos)
+    }
+
+    fun togglePlayPause() {
+        val controller = _controllerFlow.value ?: return
+        if (controller.isPlaying) controller.pause() else controller.play()
+    }
+
+    fun seekTo(positionMs: Long) {
+        val clamped = positionMs.coerceAtLeast(0L)
+        _controllerFlow.value?.seekTo(clamped)
+        _uiState.update { it.copy(positionMs = clamped) }
+    }
+
+    fun skipBy(deltaMs: Long) {
+        val controller = _controllerFlow.value ?: return
+        val duration = controller.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
+        val target = (controller.currentPosition + deltaMs).coerceIn(0L, duration)
+        seekTo(target)
+    }
+
+    fun setExpanded(expanded: Boolean) {
+        _uiState.update { it.copy(isExpanded = expanded, isFullscreen = if (!expanded) false else it.isFullscreen) }
+    }
+
+    fun setFullscreen(fullscreen: Boolean) {
+        _uiState.update { it.copy(isFullscreen = fullscreen) }
+    }
+
+    fun setPipMode(inPip: Boolean) {
+        _uiState.update { it.copy(isInPipMode = inPip) }
+    }
+
+    fun stopAndClose() {
+        streamLoadJob?.cancel()
+        progressTickerJob?.cancel()
+        persistCurrentPosition()
+        _controllerFlow.value?.stop()
+        _controllerFlow.value?.clearMediaItems()
+        _uiState.value = PlayerUiState()
+    }
+
+    private fun buildRemoteMediaItem(
+        details: VideoDetails,
+        quality: VideoStreamOption?,
+        audio: AudioStreamOption?,
+        audioOnly: Boolean
+    ): MediaItem {
+        val isHls = details.isLive && !details.hlsUrl.isNullOrBlank()
+        val videoUrl = if (isHls) details.hlsUrl else quality?.url
+        val audioUrl = if (audioOnly || quality?.isVideoOnly == true) audio?.url else null
+        val primaryUrl = when {
+            audioOnly && !audioUrl.isNullOrBlank() -> audioUrl
+            !videoUrl.isNullOrBlank() -> videoUrl
+            !audioUrl.isNullOrBlank() -> audioUrl
+            else -> details.hlsUrl.orEmpty()
+        }
+
+        val extras = Bundle().apply {
+            putBoolean(StreamMediaSourceFactory.EXTRA_IS_LOCAL, false)
+            putBoolean(StreamMediaSourceFactory.EXTRA_IS_HLS, isHls)
+            putBoolean(StreamMediaSourceFactory.EXTRA_AUDIO_ONLY, audioOnly && !audioUrl.isNullOrBlank())
+            putString(StreamMediaSourceFactory.EXTRA_VIDEO_URL, videoUrl)
+            putString(StreamMediaSourceFactory.EXTRA_AUDIO_URL, audioUrl)
+        }
+
+        val metadata = MediaMetadata.Builder()
+            .setTitle(details.title)
+            .setArtist(details.channelName)
+            .setArtworkUri(details.thumbnailUrl.takeIf { it.isNotBlank() }?.let(Uri::parse))
+            .build()
+
+        return MediaItem.Builder()
+            .setMediaId(details.url)
+            .setUri(primaryUrl)
+            .setMediaMetadata(metadata)
+            .setRequestMetadata(MediaItem.RequestMetadata.Builder().setExtras(extras).build())
+            .build()
+    }
+
+    private fun pickDefaultQuality(options: List<VideoStreamOption>): VideoStreamOption? {
+        if (options.isEmpty()) return null
+        return options.firstOrNull { it.height in 720..1080 } ?: options.first()
+    }
+
+    private fun enqueueInController(item: MediaItem, startPositionMs: Long) {
+        val controller = _controllerFlow.value
+        if (controller == null) {
+            pendingMediaItem = item to startPositionMs
+            return
+        }
+        startMediaItem(controller, item, startPositionMs)
+    }
+
+    private fun startMediaItem(controller: MediaController, item: MediaItem, startPositionMs: Long) {
+        controller.setMediaItem(item, startPositionMs)
+        controller.prepare()
+        controller.play()
+    }
+
+    private fun startProgressTicker() {
+        progressTickerJob?.cancel()
+        progressTickerJob = scope.launch {
+            while (isActive) {
+                val controller = _controllerFlow.value
+                if (controller != null) {
+                    val pos = controller.currentPosition.coerceAtLeast(0L)
+                    val dur = controller.duration.takeIf { it > 0 } ?: _uiState.value.durationMs
+                    _uiState.update { it.copy(positionMs = pos, durationMs = dur) }
+                    val now = System.currentTimeMillis()
+                    if (now - lastPersistedAtMs >= 5_000L) {
+                        lastPersistedAtMs = now
+                        persistCurrentPosition()
+                    }
+                }
+                delay(500L)
+            }
+        }
+    }
+
+    private fun persistCurrentPosition() {
+        val video = _uiState.value.activeVideo ?: return
+        val pos = _controllerFlow.value?.currentPosition ?: _uiState.value.positionMs
+        scope.launch(Dispatchers.IO) {
+            watchHistoryDao.updatePosition(video.url, pos)
+        }
+    }
+
+    fun release() {
+        progressTickerJob?.cancel()
+        streamLoadJob?.cancel()
+        _controllerFlow.value?.removeListener(playerListener)
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controllerFuture = null
+    }
+}
