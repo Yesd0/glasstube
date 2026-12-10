@@ -12,7 +12,8 @@ data class VideoItem(
     val durationSeconds: Long,
     val viewCount: Long,
     val uploadedText: String,
-    val isLive: Boolean
+    val isLive: Boolean,
+    val isShort: Boolean = false
 )
 
 data class ChannelSearchItem(

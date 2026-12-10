@@ -19,6 +19,7 @@ import org.schabi.newpipe.extractor.channel.ChannelInfo
 import org.schabi.newpipe.extractor.channel.ChannelInfoItem
 import org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo
 import org.schabi.newpipe.extractor.channel.tabs.ChannelTabs
+import org.schabi.newpipe.extractor.kiosk.KioskInfo
 import org.schabi.newpipe.extractor.linkhandler.ListLinkHandler
 import org.schabi.newpipe.extractor.localization.ContentCountry
 import org.schabi.newpipe.extractor.localization.Localization
@@ -122,6 +123,97 @@ class YoutubeRepository(
         val unique = interleaved.distinctBy { it.url }
         val fresh = unique.filterNot { it.url in watchedUrls }
         if (fresh.isNotEmpty()) fresh else unique
+    }
+
+    suspend fun fetchTrending(page: Page? = null): FeedPage = withContext(Dispatchers.IO) {
+        ensureInitialized()
+        val service = ServiceList.YouTube
+        try {
+            val kioskList = service.kioskList
+            val defaultExtractor = kioskList.defaultKioskExtractor
+            if (page == null) {
+                defaultExtractor.fetchPage()
+                val info = KioskInfo.getInfo(defaultExtractor)
+                val mapped = mapInfoItems(info.relatedItems)
+                if (mapped.videos.isNotEmpty()) {
+                    return@withContext mapped.copy(nextPage = info.nextPage)
+                }
+            } else {
+                val more = KioskInfo.getMoreItems(service, defaultExtractor.url, page)
+                val mapped = mapInfoItems(more.items)
+                if (mapped.videos.isNotEmpty()) {
+                    return@withContext mapped.copy(nextPage = more.nextPage)
+                }
+            }
+        } catch (_: Exception) {
+            // Fall through to curated trending search when YouTube alters kiosk endpoints.
+        }
+
+        val fallbackQuery = "trending music tech film highlight"
+        val queryHandler = service.searchQHFactory.fromQuery(fallbackQuery, emptyList(), "")
+        if (page == null) {
+            val info = SearchInfo.getInfo(service, queryHandler)
+            mapInfoItems(info.relatedItems).copy(nextPage = info.nextPage)
+        } else {
+            val more = SearchInfo.getMoreItems(service, queryHandler, page)
+            mapInfoItems(more.items).copy(nextPage = more.nextPage)
+        }
+    }
+
+    suspend fun fetchShortsFeed(
+        page: Page? = null,
+        subscriptions: List<SubscriptionEntity> = emptyList()
+    ): FeedPage = withContext(Dispatchers.IO) {
+        ensureInitialized()
+        val service = ServiceList.YouTube
+        val channelShorts = mutableListOf<VideoItem>()
+
+        if (page == null && subscriptions.isNotEmpty()) {
+            coroutineScope {
+                val gate = Semaphore(permits = 2)
+                subscriptions.take(3).map { sub ->
+                    async(Dispatchers.IO) {
+                        gate.withPermit {
+                            runCatching {
+                                val ch = ChannelInfo.getInfo(service, sub.channelUrl)
+                                val shortsTab = ch.tabs.orEmpty().firstOrNull { tab ->
+                                    tab.contentFilters.contains(ChannelTabs.SHORTS)
+                                }
+                                if (shortsTab != null) {
+                                    val tabInfo = ChannelTabInfo.getInfo(service, shortsTab)
+                                    mapInfoItems(tabInfo.relatedItems.orEmpty()).videos
+                                        .map { it.copy(isShort = true) }
+                                } else {
+                                    emptyList()
+                                }
+                            }.getOrDefault(emptyList())
+                        }
+                    }
+                }.awaitAll().flatten()
+            }.let { channelShorts += it }
+        }
+
+        val queryHandler = service.searchQHFactory.fromQuery("#shorts", emptyList(), "")
+        val searchPage = if (page == null) {
+            val info = SearchInfo.getInfo(service, queryHandler)
+            mapInfoItems(info.relatedItems).copy(nextPage = info.nextPage)
+        } else {
+            val more = SearchInfo.getMoreItems(service, queryHandler, page)
+            mapInfoItems(more.items).copy(nextPage = more.nextPage)
+        }
+
+        val filteredSearch = searchPage.videos.filter {
+            it.isShort || it.durationSeconds in 1L..75L
+        }.ifEmpty { searchPage.videos.filterNot { it.isLive } }
+
+        val combined = (channelShorts + filteredSearch)
+            .distinctBy { it.url }
+
+        FeedPage(
+            videos = combined,
+            channels = emptyList(),
+            nextPage = searchPage.nextPage
+        )
     }
 
     suspend fun search(query: String, page: Page? = null): FeedPage = withContext(Dispatchers.IO) {
@@ -298,8 +390,10 @@ class YoutubeRepository(
         for (item in items) {
             when (item) {
                 is StreamInfoItem -> {
+                    val itemUrl = item.url.orEmpty()
+                    val isShort = item.isShortFormContent || itemUrl.contains("/shorts/")
                     videos += VideoItem(
-                        url = item.url.orEmpty(),
+                        url = itemUrl,
                         title = item.name.orEmpty(),
                         channelName = item.uploaderName.orEmpty(),
                         channelUrl = item.uploaderUrl.orEmpty(),
@@ -309,7 +403,8 @@ class YoutubeRepository(
                         viewCount = item.viewCount,
                         uploadedText = item.textualUploadDate.orEmpty(),
                         isLive = item.streamType == StreamType.LIVE_STREAM ||
-                            item.streamType == StreamType.AUDIO_LIVE_STREAM
+                            item.streamType == StreamType.AUDIO_LIVE_STREAM,
+                        isShort = isShort
                     )
                 }
 

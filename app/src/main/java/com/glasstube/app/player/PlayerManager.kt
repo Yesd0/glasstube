@@ -328,6 +328,11 @@ class PlayerManager(
         if (controller.isPlaying) controller.pause() else controller.play()
     }
 
+    fun pauseIfPlaying() {
+        val controller = _controllerFlow.value ?: return
+        if (controller.isPlaying) controller.pause()
+    }
+
     fun seekTo(positionMs: Long) {
         val clamped = positionMs.coerceAtLeast(0L)
         _controllerFlow.value?.seekTo(clamped)

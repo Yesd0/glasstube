@@ -113,7 +113,7 @@ fun MiniPlayerCapsule(
             .liquidGlassOverlay(
                 hazeState = hazeState,
                 shape = RoundedCornerShape(24.dp),
-                tintAlpha = 0.12f
+                edgeRefractionWidth = 20.dp
             )
             .clickable(onClick = onExpand)
     ) {

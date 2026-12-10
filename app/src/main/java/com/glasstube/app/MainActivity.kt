@@ -16,11 +16,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.platform.LocalView
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -34,27 +29,30 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Subscriptions
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -62,20 +60,30 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import coil3.compose.AsyncImage
+import com.glasstube.app.data.account.AccountSession
 import com.glasstube.app.ui.AppTab
 import com.glasstube.app.ui.MainViewModel
+import com.glasstube.app.ui.screens.AccountSheet
 import com.glasstube.app.ui.screens.ChannelSheet
 import com.glasstube.app.ui.screens.ExpandedPlayerScreen
 import com.glasstube.app.ui.screens.HomeScreen
 import com.glasstube.app.ui.screens.LibraryScreen
 import com.glasstube.app.ui.screens.MiniPlayerCapsule
 import com.glasstube.app.ui.screens.SearchScreen
+import com.glasstube.app.ui.screens.ShortsScreen
 import com.glasstube.app.ui.screens.SubscriptionsScreen
 import com.glasstube.app.ui.theme.AmbientMonochromeBackdrop
+import com.glasstube.app.ui.theme.ClearGlassCircleButton
 import com.glasstube.app.ui.theme.GlassTubeTheme
 import com.glasstube.app.ui.theme.MonochromeColors
 import com.glasstube.app.ui.theme.liquidGlassOverlay
@@ -184,7 +192,9 @@ private fun GlassTubeRoot(
 ) {
     val selectedTab by viewModel.selectedTab.collectAsState()
     val homeState by viewModel.homeState.collectAsState()
+    val shortsState by viewModel.shortsState.collectAsState()
     val searchState by viewModel.searchState.collectAsState()
+    val accountState by viewModel.accountState.collectAsState()
     val searchHistory by viewModel.searchHistory.collectAsState()
     val subscriptions by viewModel.subscriptions.collectAsState()
     val subsFeedState by viewModel.subscriptionsFeedState.collectAsState()
@@ -201,17 +211,20 @@ private fun GlassTubeRoot(
         onFullscreenChanged(playerState.isFullscreen)
     }
 
-    BackHandler(enabled = channelState.isOpen || playerState.isExpanded || searchState.isOpen) {
+    BackHandler(
+        enabled = channelState.isOpen || playerState.isExpanded || searchState.isOpen || accountState.isOpen
+    ) {
         when {
             playerState.isFullscreen -> viewModel.playerManager.setFullscreen(false)
             playerState.isExpanded -> viewModel.playerManager.setExpanded(false)
             channelState.isOpen -> viewModel.closeChannel()
+            accountState.isOpen -> viewModel.closeAccountSheet()
             searchState.isOpen -> viewModel.closeSearch()
         }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Backdrop + active tab content marked as hazeSource for floating Liquid Glass overlays
+        // Backdrop + active tab content captured as hazeSource for clear refractive glass overlays
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -219,8 +232,8 @@ private fun GlassTubeRoot(
         ) {
             AmbientMonochromeBackdrop()
 
+            val topPad = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 66.dp
             val bottomPad = if (playerState.hasActiveSession) 176.dp else 104.dp
-            val topPad = 82.dp
 
             when (selectedTab) {
                 AppTab.HOME -> {
@@ -228,10 +241,34 @@ private fun GlassTubeRoot(
                         state = homeState,
                         topContentPadding = topPad,
                         bottomContentPadding = bottomPad,
+                        onSelectFilter = viewModel::selectHomeFilter,
                         onOpenSearch = viewModel::openSearch,
-                        onRefresh = viewModel::refreshHomeRecommendations,
+                        onRefresh = viewModel::refreshHome,
+                        onLoadMore = viewModel::loadMoreHome,
                         onVideoClick = viewModel::playVideo,
                         onChannelClick = viewModel::openChannel
+                    )
+                }
+
+                AppTab.SHORTS -> {
+                    ShortsScreen(
+                        state = shortsState,
+                        subscriptions = subscriptions,
+                        isActive = selectedTab == AppTab.SHORTS &&
+                            !playerState.isExpanded &&
+                            !searchState.isOpen &&
+                            !accountState.isOpen &&
+                            !channelState.isOpen,
+                        bottomContentPadding = bottomPad,
+                        onResolveDetails = viewModel::loadShortDetails,
+                        onRefresh = viewModel::refreshShorts,
+                        onLoadMore = viewModel::loadMoreShorts,
+                        onOpenInFullPlayer = viewModel::playVideo,
+                        onDownload = { details, quality, audio ->
+                            viewModel.startDownload(details, quality, audio, audioOnly = false)
+                        },
+                        onChannelClick = viewModel::openChannel,
+                        onToggleSubscribe = viewModel::toggleSubscription
                     )
                 }
 
@@ -263,15 +300,34 @@ private fun GlassTubeRoot(
             }
         }
 
-        // Floating Liquid Glass Top Brand Bar with Search Icon
-        LiquidGlassTopBar(
-            hazeState = hazeState,
-            onSearchClick = viewModel::openSearch,
+        // Top floating clear liquid-glass corner circles (Account Profile + Search; no top bar)
+        Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
+                .fillMaxWidth()
                 .statusBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 10.dp)
-        )
+        ) {
+            AccountCircleButton(
+                session = accountState.session,
+                hazeState = hazeState,
+                onClick = viewModel::openAccountSheet,
+                modifier = Modifier.align(Alignment.CenterStart)
+            )
+
+            ClearGlassCircleButton(
+                hazeState = hazeState,
+                onClick = viewModel::openSearch,
+                modifier = Modifier.align(Alignment.CenterEnd)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = "Search",
+                    tint = MonochromeColors.PureLight,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
+        }
 
         // Floating Liquid Glass Mini-Player + Bottom Nav Pill
         Column(
@@ -322,6 +378,25 @@ private fun GlassTubeRoot(
                 },
                 onLoadMore = viewModel::loadMoreSearch,
                 onClose = viewModel::closeSearch
+            )
+        }
+
+        // Account Authentication & Cloud Sync Overlay
+        AnimatedVisibility(
+            visible = accountState.isOpen,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            AccountSheet(
+                state = accountState,
+                onSignIn = viewModel::signInAccount,
+                onRegister = viewModel::registerAccount,
+                onUpdateProfile = viewModel::updateAccountProfile,
+                onSyncNow = viewModel::syncAccountNow,
+                onSaveConfig = viewModel::saveAccountConfig,
+                onClearToken = viewModel::clearAccountToken,
+                onSignOut = viewModel::signOutAccount,
+                onClose = viewModel::closeAccountSheet
             )
         }
 
@@ -379,63 +454,50 @@ private fun GlassTubeRoot(
 }
 
 @Composable
-private fun LiquidGlassTopBar(
+private fun AccountCircleButton(
+    session: AccountSession,
     hazeState: HazeState,
-    onSearchClick: () -> Unit,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Row(
+    ClearGlassCircleButton(
+        hazeState = hazeState,
+        onClick = onClick,
         modifier = modifier
-            .fillMaxWidth()
-            .height(52.dp)
-            .liquidGlassOverlay(
-                hazeState = hazeState,
-                shape = RoundedCornerShape(26.dp),
-                tintAlpha = 0.10f
-            )
-            .padding(start = 14.dp, end = 8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(MonochromeColors.PureLight),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = null,
-                    tint = MonochromeColors.Obsidian,
-                    modifier = Modifier.size(18.dp)
+        when {
+            session.isSignedIn && session.avatarUrl.isNotBlank() -> {
+                AsyncImage(
+                    model = session.avatarUrl,
+                    contentDescription = session.displayName.ifBlank { session.username },
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .border(1.dp, MonochromeColors.SpecularBright, CircleShape)
                 )
             }
-            Spacer(modifier = Modifier.width(10.dp))
-            Text(
-                text = "GlassTube",
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (-0.3).sp
-                )
-            )
-        }
 
-        IconButton(
-            onClick = onSearchClick,
-            modifier = Modifier
-                .size(38.dp)
-                .clip(CircleShape)
-                .background(MonochromeColors.GlassFillLow)
-                .border(1.dp, MonochromeColors.SpecularMid, CircleShape)
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Search,
-                contentDescription = "Search",
-                tint = MonochromeColors.PureLight,
-                modifier = Modifier.size(20.dp)
-            )
+            session.isSignedIn -> {
+                val initial = (session.displayName.ifBlank { session.username })
+                    .firstOrNull()?.uppercaseChar()?.toString() ?: "G"
+                Text(
+                    text = initial,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        color = MonochromeColors.PureLight
+                    )
+                )
+            }
+
+            else -> {
+                Icon(
+                    imageVector = Icons.Rounded.Person,
+                    contentDescription = "Account",
+                    tint = MonochromeColors.PureLight,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
         }
     }
 }
@@ -453,10 +515,10 @@ private fun LiquidGlassBottomBar(
             .liquidGlassOverlay(
                 hazeState = hazeState,
                 shape = RoundedCornerShape(30.dp),
-                tintAlpha = 0.12f
+                edgeRefractionWidth = 22.dp
             )
-            .padding(6.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+            .padding(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         BottomTabItem(
@@ -464,6 +526,13 @@ private fun LiquidGlassBottomBar(
             icon = Icons.Rounded.Home,
             selected = selectedTab == AppTab.HOME,
             onClick = { onSelectTab(AppTab.HOME) },
+            modifier = Modifier.weight(1f)
+        )
+        BottomTabItem(
+            tab = AppTab.SHORTS,
+            icon = Icons.Rounded.Bolt,
+            selected = selectedTab == AppTab.SHORTS,
+            onClick = { onSelectTab(AppTab.SHORTS) },
             modifier = Modifier.weight(1f)
         )
         BottomTabItem(
@@ -492,14 +561,14 @@ private fun BottomTabItem(
     modifier: Modifier = Modifier
 ) {
     val bg = if (selected) MonochromeColors.PureLight else Color.Transparent
-    val fg = if (selected) MonochromeColors.Obsidian else MonochromeColors.Silver
+    val fg = if (selected) MonochromeColors.Obsidian else MonochromeColors.PureLight
 
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(24.dp))
             .background(bg)
             .clickable(onClick = onClick)
-            .padding(vertical = 11.dp),
+            .padding(vertical = 10.dp, horizontal = 4.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -507,12 +576,15 @@ private fun BottomTabItem(
             imageVector = icon,
             contentDescription = tab.label,
             tint = fg,
-            modifier = Modifier.size(18.dp)
+            modifier = Modifier.size(17.dp)
         )
-        Spacer(modifier = Modifier.width(6.dp))
+        Spacer(modifier = Modifier.width(4.dp))
         Text(
             text = tab.label,
+            maxLines = 1,
+            softWrap = false,
             style = MaterialTheme.typography.labelMedium.copy(
+                fontSize = 11.sp,
                 color = fg,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
             )

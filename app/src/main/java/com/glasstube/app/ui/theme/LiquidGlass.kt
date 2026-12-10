@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -30,27 +31,30 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.glass.GlassOptics
 import dev.chrisbanes.haze.glass.GlassStyle
+import dev.chrisbanes.haze.glass.OpticalSizeValue
+import dev.chrisbanes.haze.glass.RefractionProfile
 import dev.chrisbanes.haze.glass.hazeGlass
 
 private val GlassBorderBrush = Brush.linearGradient(
     colors = listOf(
-        MonochromeColors.SpecularBright,
-        MonochromeColors.SpecularDim,
-        MonochromeColors.SpecularMid
+        Color(0x99FFFFFF),
+        Color(0x18FFFFFF),
+        Color(0x55FFFFFF)
     )
 )
 
-private val CardFrostBrush = Brush.verticalGradient(
+private val ClearCardBrush = Brush.verticalGradient(
     colors = listOf(
-        Color(0x1AFFFFFF),
-        Color(0x0AFFFFFF)
+        Color(0x08FFFFFF),
+        Color(0x02FFFFFF)
     )
 )
 
 /**
  * Ambient monochrome radial glows behind scrollable content so liquid-glass overlays
- * refract subtle depth gradients over pure obsidian.
+ * have subtle luminance gradients to bend cleanly along their edges.
  */
 @Composable
 fun AmbientMonochromeBackdrop(modifier: Modifier = Modifier) {
@@ -90,17 +94,25 @@ fun AmbientMonochromeBackdrop(modifier: Modifier = Modifier) {
 }
 
 /**
- * Applies real hardware-accelerated liquid glass backdrop refraction (Haze 2.2.0)
- * plus a crisp monochromatic specular rim border for floating overlay surfaces.
+ * Pure crystal-clear liquid glass overlay (no gray wash) with amplified
+ * perimeter/side optical light bending powered by Haze 2.2.0 GlassStyle.clear.
  */
 fun Modifier.liquidGlassOverlay(
     hazeState: HazeState,
     shape: Shape = RoundedCornerShape(24.dp),
-    tintAlpha: Float = 0.14f,
-    borderWidth: Dp = 1.dp
+    borderWidth: Dp = 1.dp,
+    edgeRefractionWidth: Dp = 18.dp
 ): Modifier {
-    val style = GlassStyle.regular.then {
-        tint(Color(0xFF141418).copy(alpha = 0.48f))
+    val style = GlassStyle.clear.then {
+        tint(Color.Transparent)
+        optics(
+            GlassOptics.clear.copy(
+                blurRadius = OpticalSizeValue.Fixed(1.5.dp),
+                refractionProfile = RefractionProfile.Edge(edgeRefractionWidth),
+                refractionStrength = 0.98f,
+                refractionDisplacement = 22.dp
+            )
+        )
     }
     return this
         .clip(shape)
@@ -108,13 +120,37 @@ fun Modifier.liquidGlassOverlay(
             input = HazeInput.Sources(hazeState),
             style = style
         )
-        .background(Color.White.copy(alpha = tintAlpha))
         .border(width = borderWidth, brush = GlassBorderBrush, shape = shape)
 }
 
 /**
- * Translucent frosted surface used inside scrolling lists where recursive backdrop capture
- * is avoided while preserving the liquid-glass monochrome sheen.
+ * Floating crystal-clear circular liquid-glass button with concentrated rim refraction.
+ */
+@Composable
+fun ClearGlassCircleButton(
+    hazeState: HazeState,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 46.dp,
+    content: @Composable BoxScope.() -> Unit
+) {
+    Box(
+        modifier = modifier
+            .size(size)
+            .liquidGlassOverlay(
+                hazeState = hazeState,
+                shape = CircleShape,
+                borderWidth = 1.1.dp,
+                edgeRefractionWidth = 14.dp
+            )
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+        content = content
+    )
+}
+
+/**
+ * Pure transparent bordered glass container used inside scrollable views without dull gray wash.
  */
 @Composable
 fun FrostedGlassCard(
@@ -126,13 +162,13 @@ fun FrostedGlassCard(
     val clickableMod = if (onClick != null) {
         modifier
             .clip(shape)
-            .background(CardFrostBrush)
+            .background(ClearCardBrush)
             .border(1.dp, GlassBorderBrush, shape)
             .clickable(onClick = onClick)
     } else {
         modifier
             .clip(shape)
-            .background(CardFrostBrush)
+            .background(ClearCardBrush)
             .border(1.dp, GlassBorderBrush, shape)
     }
     Box(modifier = clickableMod, content = content)
@@ -147,7 +183,7 @@ fun MonochromeGlassPill(
     onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(50)
-    val fill = if (selected) MonochromeColors.PureLight else MonochromeColors.GlassFillMid
+    val fill = if (selected) MonochromeColors.PureLight else Color.Transparent
     val textColor = if (selected) MonochromeColors.Obsidian else MonochromeColors.PureLight
     val border = if (selected) {
         Brush.linearGradient(listOf(MonochromeColors.PureLight, MonochromeColors.Silver))

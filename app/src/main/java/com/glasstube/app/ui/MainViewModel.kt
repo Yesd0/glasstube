@@ -4,6 +4,9 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.glasstube.app.GlassTubeApplication
+import com.glasstube.app.data.account.AccountConfig
+import com.glasstube.app.data.account.AccountSession
+import com.glasstube.app.data.account.AccountSyncOutcome
 import com.glasstube.app.data.extractor.AudioStreamOption
 import com.glasstube.app.data.extractor.ChannelDetails
 import com.glasstube.app.data.extractor.ChannelSearchItem
@@ -21,7 +24,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -29,14 +31,45 @@ import org.schabi.newpipe.extractor.Page
 
 enum class AppTab(val label: String) {
     HOME("Home"),
+    SHORTS("Shorts"),
     SUBSCRIPTIONS("Subs"),
     LIBRARY("Library")
 }
 
+data class HomeFilterOption(
+    val key: String,
+    val label: String,
+    val query: String? = null
+)
+
+val HomeFilterOptions = listOf(
+    HomeFilterOption("for_you", "For You"),
+    HomeFilterOption("trending", "Trending"),
+    HomeFilterOption("music", "Music", "official music live session"),
+    HomeFilterOption("gaming", "Gaming", "gaming gameplay showcase"),
+    HomeFilterOption("coding", "Coding", "android kotlin programming"),
+    HomeFilterOption("science", "Science", "astronomy physics documentary"),
+    HomeFilterOption("cinema", "Cinema", "cinema filmmaking essay"),
+    HomeFilterOption("tech", "Tech", "tech hardware review"),
+    HomeFilterOption("news", "News", "world science tech news")
+)
+
 data class HomeUiState(
+    val activeFilterKey: String = "for_you",
     val videos: List<VideoItem> = emptyList(),
+    val channels: List<ChannelSearchItem> = emptyList(),
+    val nextPage: Page? = null,
     val isLoading: Boolean = false,
+    val isLoadingMore: Boolean = false,
     val isColdStart: Boolean = true,
+    val errorMessage: String? = null
+)
+
+data class ShortsUiState(
+    val items: List<VideoItem> = emptyList(),
+    val nextPage: Page? = null,
+    val isLoading: Boolean = false,
+    val isLoadingMore: Boolean = false,
     val errorMessage: String? = null
 )
 
@@ -53,6 +86,14 @@ data class SearchUiState(
     val errorMessage: String? = null
 )
 
+data class AccountUiState(
+    val isOpen: Boolean = false,
+    val session: AccountSession = AccountSession(),
+    val config: AccountConfig = AccountConfig(),
+    val isBusy: Boolean = false,
+    val statusMessage: String? = null
+)
+
 data class SubscriptionsUiState(
     val videos: List<VideoItem> = emptyList(),
     val isLoading: Boolean = false,
@@ -67,13 +108,15 @@ data class ChannelUiState(
 )
 
 /**
- * Shared root ViewModel driving personalized Home recommendations, dedicated Search
- * with live suggestions, local Subscriptions feed, Library, Channel views, and Player actions.
+ * Shared root ViewModel driving Home (For You + Trending + quick filters),
+ * vertical Shorts feed, dedicated Search with suggestions, GitHub HTML Account sync,
+ * Subscriptions, Library, Channel views, and Player actions.
  */
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as GlassTubeApplication
     private val repository = app.youtubeRepository
+    private val accountRepository = app.accountRepository
     private val database = app.database
     val playerManager = app.playerManager
     private val downloadCoordinator = app.downloadCoordinator
@@ -84,8 +127,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _homeState = MutableStateFlow(HomeUiState())
     val homeState: StateFlow<HomeUiState> = _homeState.asStateFlow()
 
+    private val _shortsState = MutableStateFlow(ShortsUiState())
+    val shortsState: StateFlow<ShortsUiState> = _shortsState.asStateFlow()
+
     private val _searchState = MutableStateFlow(SearchUiState())
     val searchState: StateFlow<SearchUiState> = _searchState.asStateFlow()
+
+    private val _accountState = MutableStateFlow(
+        AccountUiState(
+            session = accountRepository.getCurrentSession(),
+            config = accountRepository.getConfig()
+        )
+    )
+    val accountState: StateFlow<AccountUiState> = _accountState.asStateFlow()
 
     private val _subscriptionsFeedState = MutableStateFlow(SubscriptionsUiState())
     val subscriptionsFeedState: StateFlow<SubscriptionsUiState> = _subscriptionsFeedState.asStateFlow()
@@ -110,6 +164,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
     private var suggestionsJob: Job? = null
+    private var homeLoadJob: Job? = null
     private var lastSeedSignature: String? = null
 
     init {
@@ -119,7 +174,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // Automatically adapt Home recommendations as the user searches, watches, or subscribes.
+        // Refresh personalized For You recommendations automatically when history/searches/subs change.
         viewModelScope.launch {
             combine(
                 database.watchHistoryDao().observeAll(),
@@ -128,9 +183,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ) { history, searches, subs ->
                 Triple(history, searches, subs)
             }.collect { (history, searches, subs) ->
+                if (_homeState.value.activeFilterKey != "for_you") {
+                    lastSeedSignature = null
+                    return@collect
+                }
                 if (history.isEmpty() && searches.isEmpty() && subs.isEmpty()) {
                     lastSeedSignature = null
                     _homeState.value = HomeUiState(
+                        activeFilterKey = "for_you",
                         videos = emptyList(),
                         isLoading = false,
                         isColdStart = true
@@ -153,18 +213,112 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectTab(tab: AppTab) {
+        if (tab == AppTab.SHORTS) {
+            playerManager.pauseIfPlaying()
+            if (_shortsState.value.items.isEmpty() && !_shortsState.value.isLoading) {
+                refreshShorts()
+            }
+        }
         _selectedTab.value = tab
     }
 
-    fun refreshHomeRecommendations() {
+    fun selectHomeFilter(filterKey: String) {
+        val option = HomeFilterOptions.firstOrNull { it.key == filterKey } ?: HomeFilterOptions.first()
+        homeLoadJob?.cancel()
+        if (option.key == "for_you") {
+            lastSeedSignature = null
+            _homeState.update { it.copy(activeFilterKey = "for_you", errorMessage = null) }
+            refreshHome()
+            return
+        }
+        loadHomeFilterFeed(option)
+    }
+
+    fun refreshHome() {
+        val key = _homeState.value.activeFilterKey
+        if (key == "for_you") {
+            viewModelScope.launch {
+                val history = database.watchHistoryDao().getAll()
+                val searches = database.searchHistoryDao().getRecent()
+                val subs = database.subscriptionDao().getAll()
+                if (history.isEmpty() && searches.isEmpty() && subs.isEmpty()) {
+                    _homeState.value = HomeUiState(
+                        activeFilterKey = "for_you",
+                        isColdStart = true,
+                        isLoading = false
+                    )
+                } else {
+                    loadRecommendedHome(history, searches, subs)
+                }
+            }
+        } else {
+            val option = HomeFilterOptions.firstOrNull { it.key == key } ?: HomeFilterOptions[1]
+            loadHomeFilterFeed(option)
+        }
+    }
+
+    private fun loadHomeFilterFeed(option: HomeFilterOption) {
+        homeLoadJob?.cancel()
+        homeLoadJob = viewModelScope.launch {
+            _homeState.value = HomeUiState(
+                activeFilterKey = option.key,
+                isLoading = true,
+                isColdStart = false,
+                errorMessage = null
+            )
+            runCatching {
+                if (option.key == "trending" || option.query == null) {
+                    repository.fetchTrending(null)
+                } else {
+                    repository.search(option.query, null)
+                }
+            }.onSuccess { page ->
+                _homeState.value = HomeUiState(
+                    activeFilterKey = option.key,
+                    videos = page.videos,
+                    channels = page.channels,
+                    nextPage = page.nextPage,
+                    isLoading = false,
+                    isColdStart = false,
+                    errorMessage = null
+                )
+            }.onFailure { err ->
+                _homeState.update {
+                    it.copy(
+                        isLoading = false,
+                        isColdStart = false,
+                        errorMessage = err.localizedMessage ?: "Unable to load ${option.label}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun loadMoreHome() {
+        val state = _homeState.value
+        val page = state.nextPage ?: return
+        if (state.isLoading || state.isLoadingMore || state.activeFilterKey == "for_you") return
+        val option = HomeFilterOptions.firstOrNull { it.key == state.activeFilterKey } ?: return
+
         viewModelScope.launch {
-            val history = database.watchHistoryDao().getAll()
-            val searches = database.searchHistoryDao().getRecent()
-            val subs = database.subscriptionDao().getAll()
-            if (history.isEmpty() && searches.isEmpty() && subs.isEmpty()) {
-                _homeState.value = HomeUiState(isColdStart = true, isLoading = false)
-            } else {
-                loadRecommendedHome(history, searches, subs)
+            _homeState.update { it.copy(isLoadingMore = true) }
+            runCatching {
+                if (option.key == "trending" || option.query == null) {
+                    repository.fetchTrending(page)
+                } else {
+                    repository.search(option.query, page)
+                }
+            }.onSuccess { more ->
+                _homeState.update { current ->
+                    current.copy(
+                        videos = (current.videos + more.videos).distinctBy { it.url },
+                        channels = (current.channels + more.channels).distinctBy { it.url },
+                        nextPage = more.nextPage,
+                        isLoadingMore = false
+                    )
+                }
+            }.onFailure {
+                _homeState.update { it.copy(isLoadingMore = false) }
             }
         }
     }
@@ -174,9 +328,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         searches: List<SearchHistoryEntity>,
         subs: List<SubscriptionEntity>
     ) {
-        viewModelScope.launch {
+        homeLoadJob?.cancel()
+        homeLoadJob = viewModelScope.launch {
             _homeState.update {
                 it.copy(
+                    activeFilterKey = "for_you",
                     isLoading = it.videos.isEmpty(),
                     isColdStart = false,
                     errorMessage = null
@@ -186,6 +342,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 repository.fetchRecommendedHomeFeed(history, searches, subs)
             }.onSuccess { videos ->
                 _homeState.value = HomeUiState(
+                    activeFilterKey = "for_you",
                     videos = videos,
                     isLoading = false,
                     isColdStart = false,
@@ -200,6 +357,230 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             }
+        }
+    }
+
+    fun refreshShorts() {
+        viewModelScope.launch {
+            _shortsState.update { it.copy(isLoading = true, errorMessage = null) }
+            runCatching {
+                val subs = database.subscriptionDao().getAll()
+                repository.fetchShortsFeed(page = null, subscriptions = subs)
+            }.onSuccess { page ->
+                _shortsState.value = ShortsUiState(
+                    items = page.videos,
+                    nextPage = page.nextPage,
+                    isLoading = false
+                )
+            }.onFailure { err ->
+                _shortsState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = err.localizedMessage ?: "Unable to load Shorts"
+                    )
+                }
+            }
+        }
+    }
+
+    fun loadMoreShorts() {
+        val state = _shortsState.value
+        val page = state.nextPage ?: return
+        if (state.isLoading || state.isLoadingMore) return
+        viewModelScope.launch {
+            _shortsState.update { it.copy(isLoadingMore = true) }
+            runCatching {
+                repository.fetchShortsFeed(page = page, subscriptions = emptyList())
+            }.onSuccess { more ->
+                _shortsState.update { current ->
+                    current.copy(
+                        items = (current.items + more.videos).distinctBy { it.url },
+                        nextPage = more.nextPage,
+                        isLoadingMore = false
+                    )
+                }
+            }.onFailure {
+                _shortsState.update { it.copy(isLoadingMore = false) }
+            }
+        }
+    }
+
+    suspend fun loadShortDetails(videoUrl: String): VideoDetails {
+        val details = repository.fetchVideoDetails(videoUrl)
+        database.watchHistoryDao().upsert(
+            WatchHistoryEntity(
+                videoUrl = details.url,
+                title = details.title,
+                channelName = details.channelName,
+                channelUrl = details.channelUrl,
+                channelAvatarUrl = details.channelAvatarUrl,
+                thumbnailUrl = details.thumbnailUrl,
+                durationSeconds = details.durationSeconds,
+                positionMs = 0L,
+                watchedAt = System.currentTimeMillis()
+            )
+        )
+        return details
+    }
+
+    fun openAccountSheet() {
+        _accountState.update {
+            it.copy(
+                isOpen = true,
+                session = accountRepository.getCurrentSession(),
+                config = accountRepository.getConfig(),
+                statusMessage = null
+            )
+        }
+    }
+
+    fun closeAccountSheet() {
+        _accountState.update { it.copy(isOpen = false, statusMessage = null) }
+    }
+
+    fun signInAccount(identifier: String, password: String) {
+        viewModelScope.launch {
+            _accountState.update { it.copy(isBusy = true, statusMessage = null) }
+            runCatching {
+                accountRepository.signIn(
+                    identifier = identifier,
+                    password = password,
+                    localSubscriptions = database.subscriptionDao().getAll(),
+                    localHistory = database.watchHistoryDao().getAll()
+                )
+            }.onSuccess { outcome ->
+                applyMergedAccountData(outcome)
+            }.onFailure { err ->
+                _accountState.update {
+                    it.copy(
+                        isBusy = false,
+                        statusMessage = err.localizedMessage ?: "Sign in failed"
+                    )
+                }
+            }
+        }
+    }
+
+    fun registerAccount(
+        username: String,
+        email: String,
+        displayName: String,
+        avatarUrl: String,
+        password: String
+    ) {
+        viewModelScope.launch {
+            _accountState.update { it.copy(isBusy = true, statusMessage = null) }
+            runCatching {
+                accountRepository.register(
+                    username = username,
+                    email = email,
+                    displayName = displayName,
+                    avatarUrl = avatarUrl,
+                    password = password,
+                    localSubscriptions = database.subscriptionDao().getAll(),
+                    localHistory = database.watchHistoryDao().getAll()
+                )
+            }.onSuccess { outcome ->
+                applyMergedAccountData(outcome)
+            }.onFailure { err ->
+                _accountState.update {
+                    it.copy(
+                        isBusy = false,
+                        statusMessage = err.localizedMessage ?: "Registration failed"
+                    )
+                }
+            }
+        }
+    }
+
+    fun updateAccountProfile(displayName: String, avatarUrl: String) {
+        viewModelScope.launch {
+            _accountState.update { it.copy(isBusy = true, statusMessage = null) }
+            runCatching {
+                accountRepository.syncAccount(
+                    localSubscriptions = database.subscriptionDao().getAll(),
+                    localHistory = database.watchHistoryDao().getAll(),
+                    updatedDisplayName = displayName,
+                    updatedAvatarUrl = avatarUrl
+                )
+            }.onSuccess { outcome ->
+                applyMergedAccountData(outcome)
+            }.onFailure { err ->
+                _accountState.update {
+                    it.copy(
+                        isBusy = false,
+                        statusMessage = err.localizedMessage ?: "Profile update failed"
+                    )
+                }
+            }
+        }
+    }
+
+    fun syncAccountNow() {
+        viewModelScope.launch {
+            _accountState.update { it.copy(isBusy = true, statusMessage = null) }
+            runCatching {
+                accountRepository.syncAccount(
+                    localSubscriptions = database.subscriptionDao().getAll(),
+                    localHistory = database.watchHistoryDao().getAll()
+                )
+            }.onSuccess { outcome ->
+                applyMergedAccountData(outcome)
+            }.onFailure { err ->
+                _accountState.update {
+                    it.copy(
+                        isBusy = false,
+                        statusMessage = err.localizedMessage ?: "Sync failed"
+                    )
+                }
+            }
+        }
+    }
+
+    fun saveAccountConfig(websiteUrl: String, githubRepo: String, githubToken: String) {
+        accountRepository.saveConfig(websiteUrl, githubRepo, githubToken)
+        _accountState.update {
+            it.copy(
+                config = accountRepository.getConfig(),
+                statusMessage = "Website sync settings saved."
+            )
+        }
+    }
+
+    fun clearAccountToken() {
+        accountRepository.clearToken()
+        _accountState.update {
+            it.copy(
+                config = accountRepository.getConfig(),
+                statusMessage = "GitHub write token removed from this phone."
+            )
+        }
+    }
+
+    fun signOutAccount() {
+        accountRepository.signOut()
+        _accountState.update {
+            it.copy(
+                session = AccountSession(),
+                statusMessage = "Signed out."
+            )
+        }
+    }
+
+    private suspend fun applyMergedAccountData(outcome: AccountSyncOutcome) {
+        outcome.mergedSubscriptions.forEach { sub ->
+            database.subscriptionDao().upsert(sub)
+        }
+        outcome.mergedHistory.forEach { item ->
+            database.watchHistoryDao().upsert(item)
+        }
+        _accountState.update {
+            it.copy(
+                session = outcome.session,
+                config = accountRepository.getConfig(),
+                isBusy = false,
+                statusMessage = outcome.message
+            )
         }
     }
 

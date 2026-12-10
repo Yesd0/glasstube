@@ -1,0 +1,745 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GlassTube Account</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #000000;
+      --fg: #f5f5f7;
+      --muted: #a2a2ac;
+      --dim: #6a6a74;
+      --rim: rgba(255, 255, 255, 0.34);
+      --rim-soft: rgba(255, 255, 255, 0.14);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      min-height: 100vh;
+      background:
+        radial-gradient(circle at 14% 12%, rgba(255, 255, 255, 0.14), transparent 52%),
+        radial-gradient(circle at 86% 45%, rgba(255, 255, 255, 0.09), transparent 48%),
+        radial-gradient(circle at 35% 90%, rgba(255, 255, 255, 0.08), transparent 50%),
+        var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
+      padding: 24px 16px 64px;
+      display: flex;
+      justify-content: center;
+    }
+
+    .shell {
+      width: 100%;
+      max-width: 720px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    /* Clear transparent liquid glass with bright edge bending */
+    .glass {
+      position: relative;
+      background: rgba(255, 255, 255, 0.015);
+      backdrop-filter: blur(4px) saturate(135%);
+      -webkit-backdrop-filter: blur(4px) saturate(135%);
+      border: 1px solid var(--rim);
+      border-radius: 26px;
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.55),
+        inset 0 -1px 0 rgba(255, 255, 255, 0.18),
+        inset 1px 0 6px rgba(255, 255, 255, 0.16),
+        inset -1px 0 6px rgba(255, 255, 255, 0.16),
+        0 18px 45px rgba(0, 0, 0, 0.55);
+      padding: 22px;
+    }
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 4px 2px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 600;
+      font-size: 20px;
+      letter-spacing: -0.4px;
+    }
+
+    .brand-dot {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      border: 1px solid var(--rim);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6), inset 0 -1px 4px rgba(255, 255, 255, 0.2);
+      font-size: 14px;
+    }
+
+    .pill-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    button, .btn {
+      appearance: none;
+      border: 1px solid var(--rim);
+      background: transparent;
+      color: var(--fg);
+      border-radius: 999px;
+      padding: 10px 16px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.12s ease, background 0.15s ease;
+    }
+
+    button:hover { background: rgba(255, 255, 255, 0.08); }
+    button:active { transform: scale(0.98); }
+
+    button.primary {
+      background: var(--fg);
+      color: #000;
+      border-color: var(--fg);
+    }
+
+    button.primary:hover { background: #ffffff; }
+
+    button.tab-active {
+      background: var(--fg);
+      color: #000;
+      border-color: var(--fg);
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+
+    label {
+      font-size: 12px;
+      color: var(--muted);
+      font-weight: 500;
+    }
+
+    input {
+      width: 100%;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--rim-soft);
+      border-radius: 14px;
+      padding: 12px 14px;
+      color: var(--fg);
+      font-size: 14px;
+      outline: none;
+    }
+
+    input:focus {
+      border-color: rgba(255, 255, 255, 0.65);
+    }
+
+    .title {
+      font-size: 20px;
+      font-weight: 600;
+      margin-bottom: 6px;
+      letter-spacing: -0.3px;
+    }
+
+    .sub {
+      font-size: 13px;
+      color: var(--muted);
+      line-height: 1.45;
+      margin-bottom: 16px;
+    }
+
+    .status {
+      margin-top: 12px;
+      font-size: 13px;
+      color: var(--fg);
+      padding: 10px 14px;
+      border-radius: 14px;
+      border: 1px solid var(--rim-soft);
+      display: none;
+    }
+
+    .status.show { display: block; }
+
+    .avatar-row {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+
+    .avatar {
+      width: 56px;
+      height: 56px;
+      border-radius: 50%;
+      border: 1px solid var(--rim);
+      object-fit: cover;
+      background: rgba(255, 255, 255, 0.06);
+      display: grid;
+      place-items: center;
+      font-size: 20px;
+      font-weight: 700;
+      flex-shrink: 0;
+      overflow: hidden;
+    }
+
+    .avatar img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    .list-item {
+      padding: 12px 0;
+      border-bottom: 1px solid var(--rim-soft);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .list-item:last-child { border-bottom: none; }
+
+    .item-title {
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--fg);
+    }
+
+    .item-meta {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 3px;
+    }
+
+    a { color: var(--fg); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    .hidden { display: none !important; }
+
+    details summary {
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--muted);
+      user-select: none;
+    }
+
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      color: var(--muted);
+      word-break: break-all;
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <div class="topbar">
+      <div class="brand">
+        <div class="brand-dot">&#9654;</div>
+        <span>GlassTube Account</span>
+      </div>
+      <span class="mono" id="dbStats">0 accounts</span>
+    </div>
+
+    <section class="glass" id="authCard">
+      <div class="pill-row" style="margin-bottom: 16px;">
+        <button id="tabLogin" class="tab-active" type="button">Sign In</button>
+        <button id="tabRegister" type="button">Create Account</button>
+      </div>
+
+      <div id="loginPane">
+        <div class="title">Sign in to GlassTube</div>
+        <p class="sub">Checks your account and PBKDF2 password hash stored directly inside this GitHub HTML page.</p>
+        <div class="field">
+          <label for="loginId">Username or Email</label>
+          <input id="loginId" type="text" autocomplete="username" placeholder="aditya or you@example.com" />
+        </div>
+        <div class="field">
+          <label for="loginPw">Password</label>
+          <input id="loginPw" type="password" autocomplete="current-password" placeholder="Enter your password" />
+        </div>
+        <button id="btnLogin" class="primary" type="button">Verify & Sign In</button>
+      </div>
+
+      <div id="registerPane" class="hidden">
+        <div class="title">Create Account</div>
+        <p class="sub">Hashes your password with PBKDF2-HMAC-SHA256 (100,000 iterations) and saves your account inside <code>index.html</code>.</p>
+        <div class="field">
+          <label for="regUsername">Username</label>
+          <input id="regUsername" type="text" placeholder="aditya" />
+        </div>
+        <div class="field">
+          <label for="regEmail">Email</label>
+          <input id="regEmail" type="email" placeholder="you@example.com" />
+        </div>
+        <div class="field">
+          <label for="regDisplayName">Display Name</label>
+          <input id="regDisplayName" type="text" placeholder="Aditya" />
+        </div>
+        <div class="field">
+          <label for="regAvatar">Profile Avatar URL (optional)</label>
+          <input id="regAvatar" type="url" placeholder="https://..." />
+        </div>
+        <div class="field">
+          <label for="regPw">Password</label>
+          <input id="regPw" type="password" autocomplete="new-password" placeholder="Choose a strong password" />
+        </div>
+        <button id="btnRegister" class="primary" type="button">Create Account</button>
+      </div>
+
+      <div class="status" id="authStatus"></div>
+    </section>
+
+    <section class="glass hidden" id="profileCard">
+      <div class="avatar-row">
+        <div class="avatar" id="profileAvatar">A</div>
+        <div style="flex: 1; min-width: 0;">
+          <div class="title" id="profileDisplay" style="margin-bottom: 2px;"></div>
+          <div class="item-meta" id="profileMeta"></div>
+        </div>
+        <button id="btnLogout" type="button">Sign Out</button>
+      </div>
+
+      <div class="field">
+        <label for="editDisplayName">Display Name</label>
+        <input id="editDisplayName" type="text" />
+      </div>
+      <div class="field">
+        <label for="editAvatarUrl">Profile Avatar URL</label>
+        <input id="editAvatarUrl" type="url" placeholder="https://..." />
+      </div>
+      <div class="pill-row">
+        <button id="btnSaveProfile" class="primary" type="button">Save Profile to Website</button>
+      </div>
+
+      <div class="status" id="profileStatus"></div>
+    </section>
+
+    <section class="glass hidden" id="syncCard">
+      <div class="title">Cloud Synced Subscriptions (<span id="subCount">0</span>)</div>
+      <p class="sub">Synced automatically with your GlassTube Android app.</p>
+      <div id="subsList"></div>
+
+      <div style="height: 20px;"></div>
+      <div class="title">Cloud Synced Watch History (<span id="histCount">0</span>)</div>
+      <div id="histList"></div>
+    </section>
+
+    <section class="glass">
+      <details>
+        <summary>GitHub Auto-Save Settings (Required to write new accounts from browser)</summary>
+        <div style="height: 12px;"></div>
+        <p class="sub">Paste a Fine-Grained GitHub Personal Access Token (<code>Contents: Read & Write</code> on <code>Yesd0/glasstube-web</code>). Stored only in this browser's <code>localStorage</code> and never written into <code>index.html</code>.</p>
+        <div class="field">
+          <label for="ghRepo">GitHub Repository (owner/repo)</label>
+          <input id="ghRepo" type="text" value="Yesd0/glasstube-web" />
+        </div>
+        <div class="field">
+          <label for="ghToken">GitHub Token</label>
+          <input id="ghToken" type="password" placeholder="github_pat_..." />
+        </div>
+        <div class="pill-row">
+          <button id="btnSaveGh" type="button">Save Browser Token</button>
+          <button id="btnDownloadHtml" type="button">Download Updated index.html</button>
+          <button id="btnCopyDb" type="button">Copy Accounts JSON</button>
+        </div>
+        <div class="status" id="ghStatus"></div>
+      </details>
+    </section>
+  </main>
+
+  <!-- Account registry embedded directly inside the HTML page -->
+  <script id="glasstube-accounts-db" type="application/json">{"version":1,"updatedAt":0,"accounts":[]}</script>
+
+  <script>
+    const DB_TAG_OPEN = '<script id="glasstube-accounts-db" type="application/json">';
+    const DB_TAG_CLOSE = '<\/script>';
+    const LOCAL_DB_KEY = 'glasstube_local_db_override';
+    const GH_REPO_KEY = 'glasstube_gh_repo';
+    const GH_TOKEN_KEY = 'glasstube_gh_token';
+    const SESSION_KEY = 'glasstube_logged_in_user';
+
+    let db = loadInitialDb();
+    let currentUser = null;
+
+    function loadInitialDb() {
+      const embeddedRaw = document.getElementById('glasstube-accounts-db').textContent.trim();
+      let embedded = { version: 1, updatedAt: 0, accounts: [] };
+      try { embedded = JSON.parse(embeddedRaw); } catch {}
+      try {
+        const localRaw = localStorage.getItem(LOCAL_DB_KEY);
+        if (localRaw) {
+          const localDb = JSON.parse(localRaw);
+          if ((localDb.updatedAt || 0) > (embedded.updatedAt || 0)) {
+            return localDb;
+          }
+        }
+      } catch {}
+      return embedded;
+    }
+
+    function hexToBytes(hex) {
+      const clean = (hex || '').trim().toLowerCase();
+      const bytes = new Uint8Array(clean.length / 2);
+      for (let i = 0; i < bytes.length; i++) {
+        bytes[i] = parseInt(clean.substr(i * 2, 2), 16);
+      }
+      return bytes;
+    }
+
+    function bytesToHex(bytes) {
+      return Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
+    }
+
+    function randomSaltHex() {
+      const buf = new Uint8Array(16);
+      crypto.getRandomValues(buf);
+      return bytesToHex(buf);
+    }
+
+    async function pbkdf2Hex(password, saltHex) {
+      const keyMaterial = await crypto.subtle.importKey(
+        'raw',
+        new TextEncoder().encode(password),
+        'PBKDF2',
+        false,
+        ['deriveBits']
+      );
+      const bits = await crypto.subtle.deriveBits(
+        {
+          name: 'PBKDF2',
+          salt: hexToBytes(saltHex),
+          iterations: 100000,
+          hash: 'SHA-256'
+        },
+        keyMaterial,
+        256
+      );
+      return bytesToHex(new Uint8Array(bits));
+    }
+
+    function showStatus(elId, msg) {
+      const el = document.getElementById(elId);
+      el.textContent = msg;
+      el.classList.add('show');
+    }
+
+    function updateStats() {
+      document.getElementById('dbStats').textContent =
+        `${db.accounts.length} account${db.accounts.length === 1 ? '' : 's'}`;
+    }
+
+    function utf8ToBase64(str) {
+      const bytes = new TextEncoder().encode(str);
+      let bin = '';
+      bytes.forEach(b => { bin += String.fromCharCode(b); });
+      return btoa(bin);
+    }
+
+    function base64ToUtf8(b64) {
+      const bin = atob(b64.replace(/\s+/g, ''));
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return new TextDecoder().decode(bytes);
+    }
+
+    function buildFullHtmlWithDb(targetHtml, nextDb) {
+      const jsonStr = JSON.stringify(nextDb);
+      const start = targetHtml.indexOf(DB_TAG_OPEN);
+      if (start === -1) return null;
+      const bodyStart = start + DB_TAG_OPEN.length;
+      const end = targetHtml.indexOf(DB_TAG_CLOSE, bodyStart);
+      if (end === -1) return null;
+      return targetHtml.slice(0, bodyStart) + jsonStr + targetHtml.slice(end);
+    }
+
+    async function persistDb(nextDb, statusElId) {
+      nextDb.updatedAt = Date.now();
+      db = nextDb;
+      localStorage.setItem(LOCAL_DB_KEY, JSON.stringify(db));
+      document.getElementById('glasstube-accounts-db').textContent = JSON.stringify(db);
+      updateStats();
+
+      const repo = (localStorage.getItem(GH_REPO_KEY) || 'Yesd0/glasstube-web').trim();
+      const token = (localStorage.getItem(GH_TOKEN_KEY) || '').trim();
+      if (!token) {
+        showStatus(statusElId, 'Saved locally in browser. Add a GitHub token below (or download index.html) to publish to GitHub.');
+        return false;
+      }
+
+      try {
+        showStatus(statusElId, 'Syncing index.html to GitHub...');
+        const apiUrl = `https://api.github.com/repos/${repo}/contents/index.html`;
+        const getRes = await fetch(apiUrl, {
+          headers: {
+            'Authorization': `Bearer ${token}`,
+            'Accept': 'application/vnd.github+json'
+          }
+        });
+        if (!getRes.ok) {
+          throw new Error(`GitHub read failed (${getRes.status})`);
+        }
+        const meta = await getRes.json();
+        const remoteHtml = base64ToUtf8(meta.content);
+        const updatedHtml = buildFullHtmlWithDb(remoteHtml, db);
+        if (!updatedHtml) throw new Error('Could not locate account tag inside remote index.html');
+
+        const putRes = await fetch(apiUrl, {
+          method: 'PUT',
+          headers: {
+            'Authorization': `Bearer ${token}`,
+            'Accept': 'application/vnd.github+json',
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            message: 'Update GlassTube account database in index.html',
+            content: utf8ToBase64(updatedHtml),
+            sha: meta.sha
+          })
+        });
+        if (!putRes.ok) {
+          throw new Error(`GitHub save failed (${putRes.status})`);
+        }
+        showStatus(statusElId, 'Saved into GitHub index.html! GitHub Pages will update within ~30 seconds.');
+        return true;
+      } catch (err) {
+        showStatus(statusElId, `Saved locally only: ${err.message}`);
+        return false;
+      }
+    }
+
+    async function refreshFromRemoteIfPossible() {
+      const repo = (localStorage.getItem(GH_REPO_KEY) || 'Yesd0/glasstube-web').trim();
+      const token = (localStorage.getItem(GH_TOKEN_KEY) || '').trim();
+      if (token) {
+        try {
+          const res = await fetch(`https://api.github.com/repos/${repo}/contents/index.html`, {
+            headers: {
+              'Authorization': `Bearer ${token}`,
+              'Accept': 'application/vnd.github+json'
+            }
+          });
+          if (res.ok) {
+            const meta = await res.json();
+            const html = base64ToUtf8(meta.content);
+            const start = html.indexOf(DB_TAG_OPEN);
+            const end = html.indexOf(DB_TAG_CLOSE, start + DB_TAG_OPEN.length);
+            if (start !== -1 && end !== -1) {
+              const remoteDb = JSON.parse(html.slice(start + DB_TAG_OPEN.length, end));
+              if ((remoteDb.updatedAt || 0) >= (db.updatedAt || 0)) {
+                db = remoteDb;
+                updateStats();
+              }
+            }
+          }
+        } catch {}
+      }
+    }
+
+    function renderProfile() {
+      const authCard = document.getElementById('authCard');
+      const profileCard = document.getElementById('profileCard');
+      const syncCard = document.getElementById('syncCard');
+
+      if (!currentUser) {
+        authCard.classList.remove('hidden');
+        profileCard.classList.add('hidden');
+        syncCard.classList.add('hidden');
+        return;
+      }
+
+      authCard.classList.add('hidden');
+      profileCard.classList.remove('hidden');
+      syncCard.classList.remove('hidden');
+
+      const avatarBox = document.getElementById('profileAvatar');
+      const safeAvatar = safeHttpUrl(currentUser.avatarUrl);
+      if (safeAvatar !== '#') {
+        avatarBox.innerHTML = `<img src="${escapeHtml(safeAvatar)}" alt="avatar" />`;
+      } else {
+        const ch = (currentUser.displayName || currentUser.username || 'G')[0].toUpperCase();
+        avatarBox.textContent = ch;
+      }
+
+      document.getElementById('profileDisplay').textContent = currentUser.displayName || currentUser.username;
+      document.getElementById('profileMeta').textContent = `@${currentUser.username} • ${currentUser.email || 'No email'}`;
+      document.getElementById('editDisplayName').value = currentUser.displayName || '';
+      document.getElementById('editAvatarUrl').value = currentUser.avatarUrl || '';
+
+      const subs = currentUser.subscriptions || [];
+      const hist = currentUser.watchHistory || [];
+      document.getElementById('subCount').textContent = String(subs.length);
+      document.getElementById('histCount').textContent = String(hist.length);
+
+      const subsList = document.getElementById('subsList');
+      subsList.innerHTML = subs.length === 0
+        ? '<div class="item-meta">No subscriptions synced yet.</div>'
+        : subs.map(s => `
+          <div class="list-item">
+            <div>
+              <div class="item-title"><a href="${escapeHtml(safeHttpUrl(s.channelUrl))}" target="_blank" rel="noreferrer">${escapeHtml(s.channelName)}</a></div>
+              <div class="item-meta">${Number(s.subscriberCount || 0).toLocaleString()} subscribers</div>
+            </div>
+          </div>
+        `).join('');
+
+      const histList = document.getElementById('histList');
+      histList.innerHTML = hist.length === 0
+        ? '<div class="item-meta">No watch history synced yet.</div>'
+        : hist.slice(0, 50).map(h => `
+          <div class="list-item">
+            <div>
+              <div class="item-title"><a href="${escapeHtml(safeHttpUrl(h.videoUrl))}" target="_blank" rel="noreferrer">${escapeHtml(h.title)}</a></div>
+              <div class="item-meta">${escapeHtml(h.channelName)}</div>
+            </div>
+          </div>
+        `).join('');
+    }
+
+    function safeHttpUrl(url) {
+      const u = String(url || '').trim();
+      return /^https?:\/\//i.test(u) ? u : '#';
+    }
+
+    function escapeHtml(str) {
+      return String(str || '').replace(/[&<>"']/g, c => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[c]));
+    }
+
+    document.getElementById('tabLogin').onclick = () => {
+      document.getElementById('tabLogin').classList.add('tab-active');
+      document.getElementById('tabRegister').classList.remove('tab-active');
+      document.getElementById('loginPane').classList.remove('hidden');
+      document.getElementById('registerPane').classList.add('hidden');
+    };
+
+    document.getElementById('tabRegister').onclick = () => {
+      document.getElementById('tabRegister').classList.add('tab-active');
+      document.getElementById('tabLogin').classList.remove('tab-active');
+      document.getElementById('registerPane').classList.remove('hidden');
+      document.getElementById('loginPane').classList.add('hidden');
+    };
+
+    document.getElementById('btnLogin').onclick = async () => {
+      await refreshFromRemoteIfPossible();
+      const id = document.getElementById('loginId').value.trim().toLowerCase();
+      const pw = document.getElementById('loginPw').value;
+      if (!id || !pw) return showStatus('authStatus', 'Enter username/email and password.');
+      const user = db.accounts.find(
+        a => (a.username || '').toLowerCase() === id || (a.email || '').toLowerCase() === id
+      );
+      if (!user) return showStatus('authStatus', 'No account found with that username or email.');
+      const hash = await pbkdf2Hex(pw, user.salt);
+      if (hash !== user.passwordHash) return showStatus('authStatus', 'Incorrect password.');
+      currentUser = user;
+      localStorage.setItem(SESSION_KEY, user.username);
+      showStatus('authStatus', 'Signed in cleanly.');
+      renderProfile();
+    };
+
+    document.getElementById('btnRegister').onclick = async () => {
+      await refreshFromRemoteIfPossible();
+      const username = document.getElementById('regUsername').value.trim();
+      const email = document.getElementById('regEmail').value.trim();
+      const displayName = document.getElementById('regDisplayName').value.trim() || username;
+      const avatarUrl = document.getElementById('regAvatar').value.trim();
+      const pw = document.getElementById('regPw').value;
+
+      if (!username || pw.length < 4) {
+        return showStatus('authStatus', 'Enter a username and at least 4 characters password.');
+      }
+      const exists = db.accounts.some(
+        a => (a.username || '').toLowerCase() === username.toLowerCase() ||
+             (email && (a.email || '').toLowerCase() === email.toLowerCase())
+      );
+      if (exists) {
+        return showStatus('authStatus', 'Username or email already exists.');
+      }
+
+      const salt = randomSaltHex();
+      const passwordHash = await pbkdf2Hex(pw, salt);
+      const account = {
+        username,
+        email,
+        displayName,
+        avatarUrl,
+        salt,
+        passwordHash,
+        subscriptions: [],
+        watchHistory: [],
+        updatedAt: Date.now()
+      };
+      const nextDb = { ...db, accounts: [...db.accounts, account] };
+      await persistDb(nextDb, 'authStatus');
+      currentUser = account;
+      localStorage.setItem(SESSION_KEY, account.username);
+      renderProfile();
+    };
+
+    document.getElementById('btnSaveProfile').onclick = async () => {
+      if (!currentUser) return;
+      currentUser.displayName = document.getElementById('editDisplayName').value.trim() || currentUser.username;
+      currentUser.avatarUrl = document.getElementById('editAvatarUrl').value.trim();
+      currentUser.updatedAt = Date.now();
+      const nextAccounts = db.accounts.map(a => a.username === currentUser.username ? currentUser : a);
+      await persistDb({ ...db, accounts: nextAccounts }, 'profileStatus');
+      renderProfile();
+    };
+
+    document.getElementById('btnLogout').onclick = () => {
+      currentUser = null;
+      localStorage.removeItem(SESSION_KEY);
+      renderProfile();
+    };
+
+    document.getElementById('btnSaveGh').onclick = () => {
+      localStorage.setItem(GH_REPO_KEY, document.getElementById('ghRepo').value.trim());
+      localStorage.setItem(GH_TOKEN_KEY, document.getElementById('ghToken').value.trim());
+      showStatus('ghStatus', 'GitHub browser sync settings saved locally.');
+    };
+
+    document.getElementById('btnDownloadHtml').onclick = () => {
+      const currentDoc = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+      const updated = buildFullHtmlWithDb(currentDoc, db);
+      const blob = new Blob([updated || currentDoc], { type: 'text/html' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'index.html';
+      a.click();
+    };
+
+    document.getElementById('btnCopyDb').onclick = async () => {
+      await navigator.clipboard.writeText(JSON.stringify(db, null, 2));
+      showStatus('ghStatus', 'Copied accounts JSON to clipboard.');
+    };
+
+    (async function init() {
+      document.getElementById('ghRepo').value = localStorage.getItem(GH_REPO_KEY) || 'Yesd0/glasstube-web';
+      document.getElementById('ghToken').value = localStorage.getItem(GH_TOKEN_KEY) || '';
+      await refreshFromRemoteIfPossible();
+      updateStats();
+      const savedUser = localStorage.getItem(SESSION_KEY);
+      if (savedUser) {
+        currentUser = db.accounts.find(a => a.username === savedUser) || null;
+      }
+      renderProfile();
+    })();
+  </script>
+</body>
+</html>

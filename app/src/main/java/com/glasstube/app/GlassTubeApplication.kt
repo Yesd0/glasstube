@@ -3,6 +3,7 @@ package com.glasstube.app
 import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import com.glasstube.app.data.account.AccountRepository
 import com.glasstube.app.data.extractor.YoutubeRepository
 import com.glasstube.app.data.local.GlassTubeDatabase
 import com.glasstube.app.download.DownloadCoordinator
@@ -10,13 +11,15 @@ import com.glasstube.app.player.PlayerManager
 
 /**
  * Application container providing shared database, YouTube extractor repository,
- * Media3 PlayerManager, and offline DownloadCoordinator.
+ * GitHub-backed AccountRepository, Media3 PlayerManager, and offline DownloadCoordinator.
  */
 class GlassTubeApplication : Application() {
 
     lateinit var database: GlassTubeDatabase
         private set
     lateinit var youtubeRepository: YoutubeRepository
+        private set
+    lateinit var accountRepository: AccountRepository
         private set
     lateinit var playerManager: PlayerManager
         private set
@@ -28,6 +31,7 @@ class GlassTubeApplication : Application() {
         createDownloadNotificationChannel()
         database = GlassTubeDatabase.getInstance(this)
         youtubeRepository = YoutubeRepository().apply { ensureInitialized() }
+        accountRepository = AccountRepository(this)
         playerManager = PlayerManager(
             context = this,
             repository = youtubeRepository,
