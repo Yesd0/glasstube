@@ -16,6 +16,7 @@ import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import com.glasstube.app.data.extractor.HttpClientProvider
+import com.glasstube.app.data.extractor.OkHttpDownloader
 
 /**
  * Custom Media3 MediaSource.Factory using OkHttp + 4 MB lookahead Range chunking
@@ -24,8 +25,8 @@ import com.glasstube.app.data.extractor.HttpClientProvider
 @OptIn(UnstableApi::class)
 class StreamMediaSourceFactory(context: Context) : MediaSource.Factory {
 
-    private val okHttpDataSourceFactory =
-        OkHttpDataSource.Factory(HttpClientProvider.youtubeStreamingClient)
+    private val okHttpDataSourceFactory = OkHttpDataSource.Factory(HttpClientProvider.sharedClient)
+        .setUserAgent(OkHttpDownloader.DEFAULT_USER_AGENT)
 
     private val chunkedHttpFactory = ChunkedRangeDataSource.Factory(okHttpDataSourceFactory)
     private val localDataSourceFactory = DefaultDataSource.Factory(context.applicationContext)

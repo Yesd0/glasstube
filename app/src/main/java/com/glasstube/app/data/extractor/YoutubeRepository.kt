@@ -186,16 +186,12 @@ class YoutubeRepository(
         val isLive = info.streamType == StreamType.LIVE_STREAM ||
             info.streamType == StreamType.AUDIO_LIVE_STREAM
 
-        val progressiveStreams = info.videoStreams.orEmpty()
         val audioOptions = buildAudioOptions(info.audioStreams.orEmpty())
         val combinedVideoOptions = buildVideoOptions(
-            progressive = progressiveStreams,
+            progressive = info.videoStreams.orEmpty(),
             adaptive = info.videoOnlyStreams.orEmpty(),
             preferVideoOnly = audioOptions.size > 1
         )
-        val fallbackProgressiveUrl = progressiveStreams
-            .firstOrNull { it.isUrl && it.content.isNotBlank() }
-            ?.content
         val related = mapInfoItems(info.relatedItems.orEmpty()).videos
 
         VideoDetails(
@@ -213,7 +209,6 @@ class YoutubeRepository(
             durationSeconds = info.duration,
             isLive = isLive,
             hlsUrl = info.hlsUrl?.takeIf { it.isNotBlank() },
-            fallbackProgressiveUrl = fallbackProgressiveUrl,
             videoStreams = combinedVideoOptions,
             audioStreams = audioOptions,
             relatedVideos = related

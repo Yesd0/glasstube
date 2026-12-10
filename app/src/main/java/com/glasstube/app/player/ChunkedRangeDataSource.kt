@@ -47,10 +47,7 @@ class ChunkedRangeDataSource(
         inMemoryOffset = 0
         originalSpec = dataSpec
 
-        if (
-            (dataSpec.length != C.LENGTH_UNSET.toLong() && dataSpec.length <= CHUNK_SIZE_BYTES) ||
-            dataSpec.uri.getQueryParameter("range") != null
-        ) {
+        if (dataSpec.length != C.LENGTH_UNSET.toLong() && dataSpec.length <= CHUNK_SIZE_BYTES) {
             chunkingActive = false
             return upstream.open(dataSpec)
         }
@@ -64,10 +61,6 @@ class ChunkedRangeDataSource(
         }
 
         val chunkLen = computeChunkLength(nextPosition)
-        if (chunkLen <= 0L) {
-            chunkingActive = false
-            return 0L
-        }
         val firstChunkSpec = dataSpec.buildUpon()
             .setPosition(nextPosition)
             .setLength(chunkLen)

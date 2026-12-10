@@ -511,7 +511,7 @@ private fun GlassTubeRoot(
                     viewModel.openChannel(url)
                 },
                 onPlayRelated = viewModel::playVideo,
-                onRetry = { viewModel.playerManager.retryCurrentVideo(appSettings.defaultQualityLabel) },
+                onRetry = { playerState.activeVideo?.url?.let(viewModel::playVideo) },
                 onSaveRelatedToPlaylist = viewModel::openSaveToPlaylist
             )
         }

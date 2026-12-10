@@ -86,8 +86,6 @@ class PlayerManager(
     private var streamLoadJob: Job? = null
     private var progressTickerJob: Job? = null
     private var lastPersistedAtMs: Long = 0L
-    private var lastRequestedVideoUrl: String? = null
-    private var playbackAttemptStage: Int = 0
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -108,16 +106,9 @@ class PlayerManager(
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            val state = _uiState.value
-            val details = state.activeVideo
-            val currentPos = _controllerFlow.value?.currentPosition?.takeIf { it > 0L } ?: state.positionMs
-            if (!state.isOffline && details != null && tryFallbackPlayback(details, state, currentPos)) {
-                return
-            }
             _uiState.update {
                 it.copy(
                     isBuffering = false,
-                    isLoadingStream = false,
                     errorMessage = error.localizedMessage ?: "Playback failed"
                 )
             }
@@ -149,8 +140,6 @@ class PlayerManager(
         preferredQualityLabel: String = "Auto"
     ) {
         streamLoadJob?.cancel()
-        lastRequestedVideoUrl = videoUrl
-        playbackAttemptStage = 0
         _uiState.update {
             it.copy(
                 isLoadingStream = true,
@@ -220,8 +209,6 @@ class PlayerManager(
 
     fun playOffline(download: DownloadEntity) {
         streamLoadJob?.cancel()
-        lastRequestedVideoUrl = null
-        playbackAttemptStage = 0
         val videoUri = download.localVideoPath?.takeIf { File(it).exists() }?.let { Uri.fromFile(File(it)).toString() }
         val audioUri = download.localAudioPath?.takeIf { File(it).exists() }?.let { Uri.fromFile(File(it)).toString() }
 
@@ -237,12 +224,12 @@ class PlayerManager(
             putString(StreamMediaSourceFactory.EXTRA_AUDIO_URL, audioUri)
         }
 
-        val notificationArt = download.channelAvatarUrl.ifBlank { DEFAULT_CHANNEL_ART_URI }
+        val notificationArt = download.channelAvatarUrl.ifBlank { download.thumbnailUrl }
         val metadata = MediaMetadata.Builder()
             .setTitle(download.title)
             .setArtist(download.channelName)
             .setSubtitle(download.channelName)
-            .setArtworkUri(Uri.parse(notificationArt))
+            .setArtworkUri(notificationArt.takeIf { it.isNotBlank() }?.let(Uri::parse))
             .build()
 
         val primaryUri = videoUri ?: audioUri.orEmpty()
@@ -275,7 +262,6 @@ class PlayerManager(
         val details = _uiState.value.activeVideo ?: return
         val currentPos = _controllerFlow.value?.currentPosition ?: _uiState.value.positionMs
         val audio = _uiState.value.selectedAudio ?: details.audioStreams.firstOrNull()
-        playbackAttemptStage = 0
         val mediaItem = buildRemoteMediaItem(
             details = details,
             quality = option,
@@ -385,99 +371,15 @@ class PlayerManager(
         _uiState.value = PlayerUiState()
     }
 
-    fun retryCurrentVideo(preferredQualityLabel: String = "Auto") {
-        val offline = _uiState.value.offlineDownload
-        if (_uiState.value.isOffline && offline != null) {
-            playOffline(offline)
-            return
-        }
-        val targetUrl = _uiState.value.activeVideo?.url ?: lastRequestedVideoUrl ?: return
-        playVideo(
-            videoUrl = targetUrl,
-            audioOnly = _uiState.value.isAudioOnly,
-            preferredQualityLabel = preferredQualityLabel
-        )
-    }
-
-    private fun tryFallbackPlayback(
-        details: VideoDetails,
-        state: PlayerUiState,
-        resumePosMs: Long
-    ): Boolean {
-        if (state.isAudioOnly) {
-            val hls = details.hlsUrl?.takeIf { it.isNotBlank() }
-            if (playbackAttemptStage < 2 && hls != null) {
-                playbackAttemptStage = 2
-                val fallbackItem = buildRemoteMediaItem(
-                    details = details,
-                    quality = null,
-                    audio = state.selectedAudio,
-                    audioOnly = false,
-                    forceHls = true
-                )
-                enqueueInController(fallbackItem, resumePosMs)
-                return true
-            }
-            return false
-        }
-
-        if (playbackAttemptStage == 0) {
-            playbackAttemptStage = 1
-            val progressiveOption = details.videoStreams.firstOrNull { !it.isVideoOnly }
-                ?: details.fallbackProgressiveUrl?.takeIf { it.isNotBlank() }?.let { progUrl ->
-                    VideoStreamOption(
-                        id = "fallback_progressive",
-                        qualityLabel = "360p",
-                        height = 360,
-                        fps = 30,
-                        formatName = "MP4",
-                        codec = "avc1",
-                        mimeType = "video/mp4",
-                        url = progUrl,
-                        isVideoOnly = false,
-                        bitrate = 0
-                    )
-                }
-            if (progressiveOption != null && progressiveOption.url != state.selectedQuality?.url) {
-                val item = buildRemoteMediaItem(
-                    details = details,
-                    quality = progressiveOption,
-                    audio = null,
-                    audioOnly = false
-                )
-                _uiState.update { it.copy(selectedQuality = progressiveOption, errorMessage = null) }
-                enqueueInController(item, resumePosMs)
-                return true
-            }
-        }
-
-        val hls = details.hlsUrl?.takeIf { it.isNotBlank() }
-        if (playbackAttemptStage < 2 && hls != null) {
-            playbackAttemptStage = 2
-            val item = buildRemoteMediaItem(
-                details = details,
-                quality = state.selectedQuality,
-                audio = state.selectedAudio,
-                audioOnly = false,
-                forceHls = true
-            )
-            _uiState.update { it.copy(errorMessage = null) }
-            enqueueInController(item, resumePosMs)
-            return true
-        }
-        return false
-    }
-
     private fun buildRemoteMediaItem(
         details: VideoDetails,
         quality: VideoStreamOption?,
         audio: AudioStreamOption?,
-        audioOnly: Boolean,
-        forceHls: Boolean = false
+        audioOnly: Boolean
     ): MediaItem {
-        val isHls = (forceHls || details.isLive) && !details.hlsUrl.isNullOrBlank()
+        val isHls = details.isLive && !details.hlsUrl.isNullOrBlank()
         val videoUrl = if (isHls) details.hlsUrl else quality?.url
-        val audioUrl = if (!isHls && (audioOnly || quality?.isVideoOnly == true)) audio?.url else null
+        val audioUrl = if (audioOnly || quality?.isVideoOnly == true) audio?.url else null
         val primaryUrl = when {
             audioOnly && !audioUrl.isNullOrBlank() -> audioUrl
             !videoUrl.isNullOrBlank() -> videoUrl
@@ -493,12 +395,12 @@ class PlayerManager(
             putString(StreamMediaSourceFactory.EXTRA_AUDIO_URL, audioUrl)
         }
 
-        val notificationArt = details.channelAvatarUrl.ifBlank { DEFAULT_CHANNEL_ART_URI }
+        val notificationArt = details.channelAvatarUrl.ifBlank { details.thumbnailUrl }
         val metadata = MediaMetadata.Builder()
             .setTitle(details.title)
             .setArtist(details.channelName)
             .setSubtitle(details.channelName)
-            .setArtworkUri(Uri.parse(notificationArt))
+            .setArtworkUri(notificationArt.takeIf { it.isNotBlank() }?.let(Uri::parse))
             .build()
 
         return MediaItem.Builder()
@@ -577,9 +479,5 @@ class PlayerManager(
         _controllerFlow.value?.removeListener(playerListener)
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
-    }
-
-    companion object {
-        const val DEFAULT_CHANNEL_ART_URI = "glasstube://channel-emblem"
     }
 }

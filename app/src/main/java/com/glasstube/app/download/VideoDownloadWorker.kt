@@ -10,7 +10,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import com.glasstube.app.GlassTubeApplication
-import com.glasstube.app.data.extractor.HttpClientProvider
+import com.glasstube.app.data.extractor.OkHttpDownloader
 import com.glasstube.app.data.local.DownloadStatus
 import com.glasstube.app.util.Formatters
 import kotlinx.coroutines.Dispatchers
@@ -42,7 +42,7 @@ class VideoDownloadWorker(
         (applicationContext as GlassTubeApplication).database
     }
     private val httpClient by lazy {
-        HttpClientProvider.youtubeStreamingClient
+        (applicationContext as GlassTubeApplication).youtubeRepository.downloader.client
     }
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
@@ -171,6 +171,7 @@ class VideoDownloadWorker(
         return runCatching {
             val probeReq = Request.Builder()
                 .url(url)
+                .header("User-Agent", OkHttpDownloader.DEFAULT_USER_AGENT)
                 .header("Range", "bytes=0-0")
                 .build()
             httpClient.newCall(probeReq).execute().use { resp ->
@@ -246,6 +247,7 @@ class VideoDownloadWorker(
             try {
                 val request = Request.Builder()
                     .url(url)
+                    .header("User-Agent", OkHttpDownloader.DEFAULT_USER_AGENT)
                     .header("Range", "bytes=$start-$end")
                     .build()
                 httpClient.newCall(request).execute().use { response ->
@@ -268,6 +270,7 @@ class VideoDownloadWorker(
     ): Long {
         val request = Request.Builder()
             .url(url)
+            .header("User-Agent", OkHttpDownloader.DEFAULT_USER_AGENT)
             .build()
 
         httpClient.newCall(request).execute().use { response ->
