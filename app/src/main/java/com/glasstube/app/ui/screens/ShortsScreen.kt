@@ -528,7 +528,8 @@ private fun ShortVideoPage(
                 )
 
                 val metaParts = listOfNotNull(
-                    Formatters.compactCount(details?.viewCount ?: item.viewCount).takeIf { it.isNotBlank() }?.let { "$it views" },
+                    Formatters.formatCompactCount(details?.viewCount ?: item.viewCount, "views")
+                        .takeIf { it.isNotBlank() },
                     item.uploadedText.takeIf { it.isNotBlank() }
                 ).joinToString(" • ")
                 if (metaParts.isNotBlank()) {
