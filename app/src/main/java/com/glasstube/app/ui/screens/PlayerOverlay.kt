@@ -551,7 +551,7 @@ fun ExpandedPlayerScreen(
                 }
 
                 // Minimal HUD: Minimize + ONE unified Menu button + Play/Pause + Scrub bar + Fullscreen
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = showControls && !state.isInPipMode,
                     enter = fadeIn(),
                     exit = fadeOut(),
