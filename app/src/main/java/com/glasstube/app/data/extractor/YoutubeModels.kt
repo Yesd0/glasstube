@@ -40,8 +40,41 @@ data class AudioStreamOption(
     val bitrateKbps: Int,
     val formatName: String,
     val mimeType: String,
-    val url: String
-)
+    val url: String,
+    val trackId: String? = null,
+    val trackName: String? = null,
+    val localeCode: String? = null,
+    val trackType: String? = null
+) {
+    val trackKey: String
+        get() = "${trackId.orEmpty()}|${localeCode.orEmpty()}|${trackType.orEmpty()}"
+
+    val shortLabel: String
+        get() = trackName?.takeIf { it.isNotBlank() }
+            ?: localeCode?.takeIf { it.isNotBlank() }
+            ?: when (trackType) {
+                "ORIGINAL" -> "Original"
+                "DUBBED" -> "Dubbed"
+                "DESCRIPTIVE" -> "Descriptive"
+                else -> "Default"
+            }
+
+    val displayLabel: String
+        get() {
+            val typeTag = when (trackType) {
+                "ORIGINAL" -> "Original"
+                "DUBBED" -> "Dubbed"
+                "DESCRIPTIVE" -> "Descriptive"
+                else -> null
+            }
+            val header = listOfNotNull(
+                shortLabel.takeIf { it != typeTag },
+                typeTag
+            ).joinToString(" • ").ifBlank { shortLabel }
+            val qualityPart = if (bitrateKbps > 0) "$formatName • ${bitrateKbps} kbps" else formatName
+            return "$header ($qualityPart)"
+        }
+}
 
 data class VideoDetails(
     val url: String,

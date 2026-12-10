@@ -7,7 +7,8 @@ import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -15,25 +16,30 @@ import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import com.glasstube.app.data.extractor.HttpClientProvider
 import com.glasstube.app.data.extractor.OkHttpDownloader
 
 /**
- * Custom Media3 MediaSource.Factory that supports adaptive video+audio merging,
- * audio-only streaming, HLS live streams, and offline downloaded files across
- * MediaController <-> MediaSessionService IPC via RequestMetadata extras.
+ * Custom Media3 MediaSource.Factory using OkHttp + 1 MB Range chunking + SimpleCache
+ * to eliminate YouTube CDN throttling while supporting adaptive merging, audio tracks,
+ * audio-only mode, HLS live streams, and offline playback.
  */
 @OptIn(UnstableApi::class)
 class StreamMediaSourceFactory(context: Context) : MediaSource.Factory {
 
-    private val httpDataSourceFactory = DefaultHttpDataSource.Factory()
+    private val okHttpDataSourceFactory = OkHttpDataSource.Factory(HttpClientProvider.sharedClient)
         .setUserAgent(OkHttpDownloader.DEFAULT_USER_AGENT)
-        .setAllowCrossProtocolRedirects(true)
-        .setConnectTimeoutMs(20_000)
-        .setReadTimeoutMs(30_000)
+
+    private val chunkedHttpFactory = ChunkedRangeDataSource.Factory(okHttpDataSourceFactory)
+
+    private val cachedRemoteFactory = CacheDataSource.Factory()
+        .setCache(MediaCacheProvider.getCache(context))
+        .setUpstreamDataSourceFactory(chunkedHttpFactory)
+        .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
     private val localDataSourceFactory = DefaultDataSource.Factory(context.applicationContext)
 
-    private val remoteDefaultFactory = DefaultMediaSourceFactory(httpDataSourceFactory)
+    private val remoteDefaultFactory = DefaultMediaSourceFactory(cachedRemoteFactory)
     private val localDefaultFactory = DefaultMediaSourceFactory(localDataSourceFactory)
 
     override fun setDrmSessionManagerProvider(
@@ -66,7 +72,7 @@ class StreamMediaSourceFactory(context: Context) : MediaSource.Factory {
         val videoUrl = extras.getString(EXTRA_VIDEO_URL)
         val audioUrl = extras.getString(EXTRA_AUDIO_URL)
 
-        val activeDataFactory = if (isLocal) localDataSourceFactory else httpDataSourceFactory
+        val activeDataFactory = if (isLocal) localDataSourceFactory else cachedRemoteFactory
         val activeDefaultFactory = if (isLocal) localDefaultFactory else remoteDefaultFactory
 
         if (audioOnly && !audioUrl.isNullOrBlank()) {
@@ -75,7 +81,7 @@ class StreamMediaSourceFactory(context: Context) : MediaSource.Factory {
         }
 
         if (!isLocal && isHls && !videoUrl.isNullOrBlank()) {
-            return HlsMediaSource.Factory(httpDataSourceFactory)
+            return HlsMediaSource.Factory(okHttpDataSourceFactory)
                 .createMediaSource(MediaItem.fromUri(Uri.parse(videoUrl)))
         }
 

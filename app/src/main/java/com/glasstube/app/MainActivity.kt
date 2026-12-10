@@ -357,6 +357,8 @@ private fun GlassTubeRoot(
                 onSeekTo = viewModel.playerManager::seekTo,
                 onSkipBy = viewModel.playerManager::skipBy,
                 onSelectQuality = viewModel.playerManager::selectQuality,
+                onSelectAudioTrack = viewModel.playerManager::selectAudioTrack,
+                onSetPlaybackSpeed = viewModel.playerManager::setPlaybackSpeed,
                 onToggleAudioOnly = viewModel.playerManager::toggleAudioOnly,
                 onToggleFullscreen = {
                     viewModel.playerManager.setFullscreen(!playerState.isFullscreen)

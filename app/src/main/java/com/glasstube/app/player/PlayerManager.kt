@@ -37,6 +37,7 @@ data class PlayerUiState(
     val offlineDownload: DownloadEntity? = null,
     val selectedQuality: VideoStreamOption? = null,
     val selectedAudio: AudioStreamOption? = null,
+    val playbackSpeed: Float = 1.0f,
     val isAudioOnly: Boolean = false,
     val isOffline: Boolean = false,
     val isPlaying: Boolean = false,
@@ -266,6 +267,29 @@ class PlayerManager(
         enqueueInController(mediaItem, currentPos)
     }
 
+    fun selectAudioTrack(option: AudioStreamOption) {
+        val details = _uiState.value.activeVideo ?: return
+        val currentPos = _controllerFlow.value?.currentPosition ?: _uiState.value.positionMs
+        val currentQuality = _uiState.value.selectedQuality
+        val isAudioOnly = _uiState.value.isAudioOnly
+        val mediaItem = buildRemoteMediaItem(
+            details = details,
+            quality = currentQuality,
+            audio = option,
+            audioOnly = isAudioOnly
+        )
+        _uiState.update {
+            it.copy(selectedAudio = option, errorMessage = null)
+        }
+        enqueueInController(mediaItem, currentPos)
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.25f, 3.0f)
+        _controllerFlow.value?.setPlaybackSpeed(clamped)
+        _uiState.update { it.copy(playbackSpeed = clamped) }
+    }
+
     fun toggleAudioOnly() {
         val state = _uiState.value
         val nextAudioOnly = !state.isAudioOnly
@@ -389,6 +413,7 @@ class PlayerManager(
 
     private fun startMediaItem(controller: MediaController, item: MediaItem, startPositionMs: Long) {
         controller.setMediaItem(item, startPositionMs)
+        controller.setPlaybackSpeed(_uiState.value.playbackSpeed)
         controller.prepare()
         controller.play()
     }

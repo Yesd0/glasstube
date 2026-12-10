@@ -92,11 +92,12 @@ class YoutubeRepository(
         val isLive = info.streamType == StreamType.LIVE_STREAM ||
             info.streamType == StreamType.AUDIO_LIVE_STREAM
 
+        val audioOptions = buildAudioOptions(info.audioStreams.orEmpty())
         val combinedVideoOptions = buildVideoOptions(
             progressive = info.videoStreams.orEmpty(),
-            adaptive = info.videoOnlyStreams.orEmpty()
+            adaptive = info.videoOnlyStreams.orEmpty(),
+            preferVideoOnly = audioOptions.size > 1
         )
-        val audioOptions = buildAudioOptions(info.audioStreams.orEmpty())
         val related = mapInfoItems(info.relatedItems.orEmpty()).videos
 
         VideoDetails(
@@ -167,7 +168,8 @@ class YoutubeRepository(
 
     private fun buildVideoOptions(
         progressive: List<VideoStream>,
-        adaptive: List<VideoStream>
+        adaptive: List<VideoStream>,
+        preferVideoOnly: Boolean
     ): List<VideoStreamOption> {
         val all = (adaptive + progressive)
             .filter { it.isUrl && it.content.isNotBlank() }
@@ -190,12 +192,12 @@ class YoutubeRepository(
                 )
             }
 
-        // Prefer one crisp option per resolution label, favoring MP4/progressive compatibility at equal specs.
+        // Prefer videoOnly when multi-language audio tracks exist so switching audio works at every quality.
         return all
             .sortedWith(
                 compareByDescending<VideoStreamOption> { it.height }
                     .thenByDescending { it.fps }
-                    .thenBy { it.isVideoOnly }
+                    .thenBy { if (preferVideoOnly) !it.isVideoOnly else it.isVideoOnly }
                     .thenByDescending { it.formatName.contains("MP4", ignoreCase = true) }
                     .thenByDescending { it.bitrate }
             )
@@ -208,18 +210,32 @@ class YoutubeRepository(
             .map { stream ->
                 val formatName = stream.format?.name ?: "M4A"
                 val mimeType = stream.format?.mimeType ?: "audio/mp4"
+                val trackType = stream.audioTrackType?.name
                 AudioStreamOption(
-                    id = "${stream.itag}_${stream.averageBitrate}",
+                    id = "${stream.itag}_${stream.audioTrackId.orEmpty()}_${stream.averageBitrate}",
                     bitrateKbps = stream.averageBitrate.coerceAtLeast(0),
                     formatName = formatName,
                     mimeType = mimeType,
-                    url = stream.content
+                    url = stream.content,
+                    trackId = stream.audioTrackId,
+                    trackName = stream.audioTrackName,
+                    localeCode = stream.audioLocale?.toLanguageTag(),
+                    trackType = trackType
                 )
             }
             .sortedWith(
-                compareByDescending<AudioStreamOption> { it.formatName.contains("M4A", ignoreCase = true) }
+                compareBy<AudioStreamOption> {
+                    when (it.trackType) {
+                        "ORIGINAL" -> 0
+                        null -> 1
+                        "DUBBED" -> 2
+                        else -> 3
+                    }
+                }
+                    .thenByDescending { it.formatName.contains("M4A", ignoreCase = true) }
                     .thenByDescending { it.bitrateKbps }
             )
+            .distinctBy { it.trackKey }
     }
 
     private fun mapInfoItems(items: List<InfoItem>): FeedPage {

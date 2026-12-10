@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.CircularProgressIndicator
@@ -68,8 +69,6 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,6 +80,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
+import com.glasstube.app.data.extractor.AudioStreamOption
 import com.glasstube.app.data.extractor.VideoDetails
 import com.glasstube.app.data.extractor.VideoStreamOption
 import com.glasstube.app.player.PlayerUiState
@@ -93,10 +93,6 @@ import com.glasstube.app.ui.theme.liquidGlassOverlay
 import com.glasstube.app.util.Formatters
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.delay
-
-private val PlayerMonochromeFilter = ColorFilter.colorMatrix(
-    ColorMatrix().apply { setToSaturation(0.18f) }
-)
 
 @Composable
 fun MiniPlayerCapsule(
@@ -139,22 +135,24 @@ fun MiniPlayerCapsule(
                         model = state.displayThumbnail,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        colorFilter = PlayerMonochromeFilter,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
                 if (state.isAudioOnly) {
                     Box(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color(0x88000000)),
+                            .align(Alignment.BottomEnd)
+                            .padding(3.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xBB000000))
+                            .padding(3.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Headphones,
                             contentDescription = null,
                             tint = MonochromeColors.PureLight,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(12.dp)
                         )
                     }
                 }
@@ -236,10 +234,12 @@ fun ExpandedPlayerScreen(
     onSeekTo: (Long) -> Unit,
     onSkipBy: (Long) -> Unit,
     onSelectQuality: (VideoStreamOption) -> Unit,
+    onSelectAudioTrack: (AudioStreamOption) -> Unit,
+    onSetPlaybackSpeed: (Float) -> Unit,
     onToggleAudioOnly: () -> Unit,
     onToggleFullscreen: () -> Unit,
     onEnterPip: () -> Unit,
-    onDownload: (VideoDetails, VideoStreamOption?, Boolean) -> Unit,
+    onDownload: (VideoDetails, VideoStreamOption?, AudioStreamOption?, Boolean) -> Unit,
     onToggleSubscribe: (String, String, String, Long) -> Unit,
     onOpenChannel: (String) -> Unit,
     onPlayRelated: (String) -> Unit,
@@ -247,6 +247,8 @@ fun ExpandedPlayerScreen(
 ) {
     var showControls by remember { mutableStateOf(true) }
     var showQualityDialog by remember { mutableStateOf(false) }
+    var showAudioTrackDialog by remember { mutableStateOf(false) }
+    var showSpeedDialog by remember { mutableStateOf(false) }
     var showDownloadDialog by remember { mutableStateOf(false) }
     var expandDescription by remember { mutableStateOf(false) }
     var isScrubbing by remember { mutableStateOf(false) }
@@ -354,6 +356,8 @@ fun ExpandedPlayerScreen(
                         onToggleAudioOnly = onToggleAudioOnly,
                         onEnterPip = onEnterPip,
                         onOpenQuality = { showQualityDialog = true },
+                        onOpenAudioTracks = { showAudioTrackDialog = true },
+                        onOpenSpeed = { showSpeedDialog = true },
                         onTogglePlayPause = onTogglePlayPause,
                         onSkipBy = onSkipBy,
                         onToggleFullscreen = onToggleFullscreen
@@ -413,6 +417,8 @@ fun ExpandedPlayerScreen(
                             expandDescription = expandDescription,
                             onToggleDescription = { expandDescription = !expandDescription },
                             onOpenQuality = { showQualityDialog = true },
+                            onOpenAudioTracks = { showAudioTrackDialog = true },
+                            onOpenSpeed = { showSpeedDialog = true },
                             onToggleAudioOnly = onToggleAudioOnly,
                             onOpenDownload = { showDownloadDialog = true },
                             onEnterPip = onEnterPip,
@@ -444,16 +450,40 @@ fun ExpandedPlayerScreen(
         )
     }
 
+    if (showAudioTrackDialog && activeVideo != null) {
+        AudioTrackSelectorDialog(
+            tracks = activeVideo.audioStreams,
+            selected = state.selectedAudio,
+            onSelectTrack = { track ->
+                showAudioTrackDialog = false
+                onSelectAudioTrack(track)
+            },
+            onDismiss = { showAudioTrackDialog = false }
+        )
+    }
+
+    if (showSpeedDialog) {
+        SpeedSelectorDialog(
+            selectedSpeed = state.playbackSpeed,
+            onSelectSpeed = { speed ->
+                showSpeedDialog = false
+                onSetPlaybackSpeed(speed)
+            },
+            onDismiss = { showSpeedDialog = false }
+        )
+    }
+
     if (showDownloadDialog && activeVideo != null) {
         DownloadOptionsDialog(
             details = activeVideo,
-            onDownloadVideo = { quality ->
+            selectedAudio = state.selectedAudio ?: activeVideo.audioStreams.firstOrNull(),
+            onDownloadVideo = { quality, audio ->
                 showDownloadDialog = false
-                onDownload(activeVideo, quality, false)
+                onDownload(activeVideo, quality, audio, false)
             },
-            onDownloadAudio = {
+            onDownloadAudio = { audio ->
                 showDownloadDialog = false
-                onDownload(activeVideo, null, true)
+                onDownload(activeVideo, null, audio, true)
             },
             onDismiss = { showDownloadDialog = false }
         )
@@ -475,7 +505,6 @@ private fun AudioOnlyStage(
                 model = thumbnailUrl,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                colorFilter = PlayerMonochromeFilter,
                 modifier = Modifier
                     .fillMaxSize()
                     .blur(26.dp)
@@ -484,7 +513,7 @@ private fun AudioOnlyStage(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xAA000000))
+                .background(Color(0x70000000))
         )
         Row(
             modifier = Modifier
@@ -508,7 +537,6 @@ private fun AudioOnlyStage(
                         model = thumbnailUrl,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        colorFilter = PlayerMonochromeFilter,
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
@@ -547,6 +575,8 @@ private fun PlayerHudOverlay(
     onToggleAudioOnly: () -> Unit,
     onEnterPip: () -> Unit,
     onOpenQuality: () -> Unit,
+    onOpenAudioTracks: () -> Unit,
+    onOpenSpeed: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipBy: (Long) -> Unit,
     onToggleFullscreen: () -> Unit
@@ -578,9 +608,14 @@ private fun PlayerHudOverlay(
             }
 
             Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                MonochromeGlassPill(
+                    label = formatSpeedLabel(state.playbackSpeed),
+                    onClick = onOpenSpeed
+                )
                 MonochromeGlassPill(
                     label = if (state.isAudioOnly) "Audio" else "Video",
                     icon = if (state.isAudioOnly) Icons.Rounded.Headphones else Icons.Rounded.Videocam,
@@ -588,6 +623,13 @@ private fun PlayerHudOverlay(
                     onClick = onToggleAudioOnly
                 )
                 if (!state.isOffline && state.activeVideo != null) {
+                    if (state.activeVideo.audioStreams.isNotEmpty()) {
+                        MonochromeGlassPill(
+                            label = state.selectedAudio?.shortLabel ?: "Audio Track",
+                            icon = Icons.Rounded.GraphicEq,
+                            onClick = onOpenAudioTracks
+                        )
+                    }
                     MonochromeGlassPill(
                         label = state.selectedQuality?.qualityLabel ?: "Auto",
                         onClick = onOpenQuality
@@ -715,6 +757,8 @@ private fun VideoDetailsBody(
     expandDescription: Boolean,
     onToggleDescription: () -> Unit,
     onOpenQuality: () -> Unit,
+    onOpenAudioTracks: () -> Unit,
+    onOpenSpeed: () -> Unit,
     onToggleAudioOnly: () -> Unit,
     onOpenDownload: () -> Unit,
     onEnterPip: () -> Unit,
@@ -781,7 +825,6 @@ private fun VideoDetailsBody(
                                     model = activeVideo.channelAvatarUrl,
                                     contentDescription = activeVideo.channelName,
                                     contentScale = ContentScale.Crop,
-                                    colorFilter = PlayerMonochromeFilter,
                                     modifier = Modifier.fillMaxSize()
                                 )
                             } else {
@@ -838,6 +881,18 @@ private fun VideoDetailsBody(
                         label = if (state.isAudioOnly) "Audio Mode" else (state.selectedQuality?.qualityLabel ?: "Quality"),
                         icon = Icons.Rounded.Tune,
                         onClick = onOpenQuality
+                    )
+                    if (activeVideo.audioStreams.isNotEmpty()) {
+                        MonochromeGlassPill(
+                            label = "Track: ${state.selectedAudio?.shortLabel ?: "Default"}",
+                            icon = Icons.Rounded.GraphicEq,
+                            onClick = onOpenAudioTracks
+                        )
+                    }
+                    MonochromeGlassPill(
+                        label = formatSpeedLabel(state.playbackSpeed),
+                        icon = Icons.Rounded.Speed,
+                        onClick = onOpenSpeed
                     )
                     MonochromeGlassPill(
                         label = if (state.isAudioOnly) "Switch to Video" else "Audio Only",
@@ -946,10 +1001,85 @@ private fun QualitySelectorDialog(
 }
 
 @Composable
+private fun AudioTrackSelectorDialog(
+    tracks: List<AudioStreamOption>,
+    selected: AudioStreamOption?,
+    onSelectTrack: (AudioStreamOption) -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        FrostedGlassCard(
+            shape = RoundedCornerShape(26.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color(0xEE0C0C0E), RoundedCornerShape(26.dp))
+        ) {
+            Column(modifier = Modifier.padding(20.dp)) {
+                Text(
+                    text = "Audio Track",
+                    style = MaterialTheme.typography.headlineSmall
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "${tracks.size} available stream${if (tracks.size == 1) "" else "s"}",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+
+                tracks.forEach { track ->
+                    QualityOptionRow(
+                        title = track.shortLabel,
+                        subtitle = track.displayLabel,
+                        isSelected = track.id == selected?.id,
+                        onClick = { onSelectTrack(track) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpeedSelectorDialog(
+    selectedSpeed: Float,
+    onSelectSpeed: (Float) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val speeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
+    Dialog(onDismissRequest = onDismiss) {
+        FrostedGlassCard(
+            shape = RoundedCornerShape(26.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color(0xEE0C0C0E), RoundedCornerShape(26.dp))
+        ) {
+            Column(modifier = Modifier.padding(20.dp)) {
+                Text(
+                    text = "Playback Speed",
+                    style = MaterialTheme.typography.headlineSmall
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+
+                speeds.forEach { speed ->
+                    val label = if (speed == 1.0f) "Normal (1x)" else formatSpeedLabel(speed)
+                    QualityOptionRow(
+                        title = label,
+                        subtitle = if (speed < 1.0f) "Slower" else if (speed > 1.0f) "Faster" else "Standard rate",
+                        isSelected = kotlin.math.abs(selectedSpeed - speed) < 0.01f,
+                        onClick = { onSelectSpeed(speed) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun DownloadOptionsDialog(
     details: VideoDetails,
-    onDownloadVideo: (VideoStreamOption) -> Unit,
-    onDownloadAudio: () -> Unit,
+    selectedAudio: AudioStreamOption?,
+    onDownloadVideo: (VideoStreamOption, AudioStreamOption?) -> Unit,
+    onDownloadAudio: (AudioStreamOption?) -> Unit,
     onDismiss: () -> Unit
 ) {
     Dialog(onDismissRequest = onDismiss) {
@@ -965,32 +1095,42 @@ private fun DownloadOptionsDialog(
                     style = MaterialTheme.typography.headlineSmall
                 )
                 Spacer(modifier = Modifier.height(6.dp))
+                val audioHint = selectedAudio?.shortLabel ?: "Default"
                 Text(
-                    text = "Saved privately in your app Library",
+                    text = "Parallel fast download • Audio track: $audioHint",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Spacer(modifier = Modifier.height(12.dp))
 
-                val bestAudio = details.audioStreams.firstOrNull()
-                if (bestAudio != null) {
+                if (selectedAudio != null) {
                     QualityOptionRow(
-                        title = "Audio Only (${bestAudio.formatName})",
-                        subtitle = "${bestAudio.bitrateKbps} kbps",
+                        title = "Audio Only (${selectedAudio.shortLabel})",
+                        subtitle = selectedAudio.displayLabel,
                         isSelected = false,
-                        onClick = onDownloadAudio
+                        onClick = { onDownloadAudio(selectedAudio) }
                     )
                 }
 
                 details.videoStreams.take(5).forEach { option ->
                     QualityOptionRow(
                         title = "Video ${option.qualityLabel}",
-                        subtitle = "${option.formatName} • ${if (option.isVideoOnly) "Video + Audio tracks" else "Single file"}",
+                        subtitle = "${option.formatName} • ${if (option.isVideoOnly) "Video + $audioHint audio" else "Single file"}",
                         isSelected = false,
-                        onClick = { onDownloadVideo(option) }
+                        onClick = { onDownloadVideo(option, selectedAudio) }
                     )
                 }
             }
         }
+    }
+}
+
+private fun formatSpeedLabel(speed: Float): String {
+    return when {
+        kotlin.math.abs(speed - 1.0f) < 0.01f -> "1x"
+        kotlin.math.abs(speed - 1.5f) < 0.01f -> "1.5x"
+        kotlin.math.abs(speed - 2.0f) < 0.01f -> "2x"
+        kotlin.math.abs(speed - 0.5f) < 0.01f -> "0.5x"
+        else -> "${speed}x"
     }
 }
 

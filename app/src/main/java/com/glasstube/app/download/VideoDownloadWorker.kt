@@ -10,19 +10,28 @@ import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import com.glasstube.app.GlassTubeApplication
-import com.glasstube.app.R
 import com.glasstube.app.data.extractor.OkHttpDownloader
 import com.glasstube.app.data.local.DownloadStatus
 import com.glasstube.app.util.Formatters
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.StandardOpenOption
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * WorkManager worker that downloads progressive or adaptive video+audio streams
- * into app-private Downloads storage and tracks live progress in Room.
+ * using 4-way parallel 1 MB HTTP Range chunks to avoid YouTube CDN throttling.
  */
 class VideoDownloadWorker(
     appContext: Context,
@@ -52,10 +61,10 @@ class VideoDownloadWorker(
         ).apply { mkdirs() }
 
         val slug = "${Formatters.sanitizeFileName(title)}_${videoUrl.hashCode().toUInt()}"
-        val videoFile = if (!isAudioOnly && !streamVideoUrl.isNullOrBlank()) {
+        val videoFile = if (!isAudioOnly && streamVideoUrl != null && streamVideoUrl.isNotBlank()) {
             File(baseDir, "$slug.$videoExt")
         } else null
-        val audioFile = if (!streamAudioUrl.isNullOrBlank()) {
+        val audioFile = if (streamAudioUrl != null && streamAudioUrl.isNotBlank()) {
             File(baseDir, "${slug}_audio.$audioExt")
         } else null
 
@@ -78,57 +87,64 @@ class VideoDownloadWorker(
                 errorMessage = null
             )
 
-            val totalStages = listOfNotNull(videoFile, audioFile).size
-            var stageIndex = 0
-            var cumulativeBytes = 0L
+            val videoLength = if (videoFile != null && streamVideoUrl != null && streamVideoUrl.isNotBlank()) {
+                probeTotalBytes(streamVideoUrl)
+            } else 0L
+            val audioLength = if (audioFile != null && streamAudioUrl != null && streamAudioUrl.isNotBlank()) {
+                probeTotalBytes(streamAudioUrl)
+            } else 0L
+
+            val knownTotalBytes = (videoLength.coerceAtLeast(0L) + audioLength.coerceAtLeast(0L))
+            val completedOffset = AtomicLong(0L)
+            val lastNotificationMs = AtomicLong(0L)
+
+            suspend fun reportCombinedProgress(currentTrackBytes: Long, currentTrackTotal: Long) {
+                val downloadedSoFar = completedOffset.get() + currentTrackBytes
+                val totalEstimate = if (knownTotalBytes > 0L) knownTotalBytes else currentTrackTotal
+                val pct = if (totalEstimate > 0L) {
+                    ((downloadedSoFar * 100L) / totalEstimate).toInt().coerceIn(0, 99)
+                } else 0
+                val now = System.currentTimeMillis()
+                val prev = lastNotificationMs.get()
+                if (now - prev >= 350L && lastNotificationMs.compareAndSet(prev, now)) {
+                    updateProgressAsync(
+                        videoUrl = videoUrl,
+                        notificationId = notificationId,
+                        title = title,
+                        progress = pct,
+                        downloadedBytes = downloadedSoFar,
+                        totalBytes = totalEstimate
+                    )
+                }
+            }
 
             if (videoFile != null && streamVideoUrl != null && streamVideoUrl.isNotBlank()) {
-                val stageBytes = downloadFile(
+                val bytes = downloadParallelOrLinear(
                     url = streamVideoUrl,
                     target = videoFile,
-                    onProgress = { downloaded, total ->
-                        val stagePct = if (total > 0) (downloaded * 100 / total).toInt() else 0
-                        val overallPct = ((stageIndex * 100) + stagePct) / totalStages
-                        updateProgressAsync(
-                            videoUrl = videoUrl,
-                            notificationId = notificationId,
-                            title = title,
-                            progress = overallPct.coerceIn(0, 99),
-                            downloadedBytes = cumulativeBytes + downloaded,
-                            totalBytes = total
-                        )
-                    }
+                    knownTotal = videoLength,
+                    onProgress = { dl, tot -> reportCombinedProgress(dl, tot) }
                 )
-                cumulativeBytes += stageBytes
-                stageIndex++
+                completedOffset.addAndGet(bytes)
             }
 
             if (audioFile != null && streamAudioUrl != null && streamAudioUrl.isNotBlank()) {
-                val stageBytes = downloadFile(
+                val bytes = downloadParallelOrLinear(
                     url = streamAudioUrl,
                     target = audioFile,
-                    onProgress = { downloaded, total ->
-                        val stagePct = if (total > 0) (downloaded * 100 / total).toInt() else 0
-                        val overallPct = ((stageIndex * 100) + stagePct) / totalStages
-                        updateProgressAsync(
-                            videoUrl = videoUrl,
-                            notificationId = notificationId,
-                            title = title,
-                            progress = overallPct.coerceIn(0, 99),
-                            downloadedBytes = cumulativeBytes + downloaded,
-                            totalBytes = cumulativeBytes + total
-                        )
-                    }
+                    knownTotal = audioLength,
+                    onProgress = { dl, tot -> reportCombinedProgress(dl, tot) }
                 )
-                cumulativeBytes += stageBytes
+                completedOffset.addAndGet(bytes)
             }
 
+            val totalFinal = completedOffset.get()
             database.downloadDao().updateProgress(
                 videoUrl = videoUrl,
                 status = DownloadStatus.COMPLETED,
                 progress = 100,
-                downloadedBytes = cumulativeBytes,
-                totalBytes = cumulativeBytes,
+                downloadedBytes = totalFinal,
+                totalBytes = totalFinal,
                 localVideoPath = videoFile?.absolutePath,
                 localAudioPath = audioFile?.absolutePath,
                 errorMessage = null
@@ -151,6 +167,140 @@ class VideoDownloadWorker(
         }
     }
 
+    private fun probeTotalBytes(url: String): Long {
+        return runCatching {
+            val probeReq = Request.Builder()
+                .url(url)
+                .header("User-Agent", OkHttpDownloader.DEFAULT_USER_AGENT)
+                .header("Range", "bytes=0-0")
+                .build()
+            httpClient.newCall(probeReq).execute().use { resp ->
+                if (resp.code == 206) {
+                    val contentRange = resp.header("Content-Range").orEmpty()
+                    val slashIdx = contentRange.lastIndexOf('/')
+                    if (slashIdx != -1 && slashIdx < contentRange.length - 1) {
+                        return@runCatching contentRange.substring(slashIdx + 1).trim().toLongOrNull() ?: -1L
+                    }
+                }
+                if (resp.isSuccessful) {
+                    resp.body.contentLength()
+                } else -1L
+            }
+        }.getOrDefault(-1L)
+    }
+
+    private suspend fun downloadParallelOrLinear(
+        url: String,
+        target: File,
+        knownTotal: Long,
+        onProgress: suspend (downloaded: Long, total: Long) -> Unit
+    ): Long {
+        if (knownTotal <= CHUNK_SIZE_BYTES) {
+            return downloadSingleStream(url, target, onProgress)
+        }
+
+        RandomAccessFile(target, "rw").use { raf ->
+            raf.setLength(knownTotal)
+        }
+
+        val downloadedAtomic = AtomicLong(0L)
+        val semaphore = Semaphore(PARALLEL_CONNECTIONS)
+        val ranges = buildList {
+            var start = 0L
+            while (start < knownTotal) {
+                val end = minOf(start + CHUNK_SIZE_BYTES - 1L, knownTotal - 1L)
+                add(start to end)
+                start = end + 1L
+            }
+        }
+
+        FileChannel.open(
+            target.toPath(),
+            StandardOpenOption.CREATE,
+            StandardOpenOption.WRITE
+        ).use { channel ->
+            coroutineScope {
+                ranges.map { (start, end) ->
+                    async(Dispatchers.IO) {
+                        semaphore.withPermit {
+                            val bytes = fetchChunkWithRetry(url, start, end)
+                            var offsetInBuf = 0
+                            val buf = ByteBuffer.wrap(bytes)
+                            while (buf.hasRemaining()) {
+                                val written = channel.write(buf, start + offsetInBuf)
+                                offsetInBuf += written
+                            }
+                            val currentTotal = downloadedAtomic.addAndGet(bytes.size.toLong())
+                            onProgress(currentTotal, knownTotal)
+                        }
+                    }
+                }.awaitAll()
+            }
+        }
+        return knownTotal
+    }
+
+    private fun fetchChunkWithRetry(url: String, start: Long, end: Long): ByteArray {
+        var lastError: Exception? = null
+        repeat(3) {
+            if (isStopped) throw IllegalStateException("Download cancelled")
+            try {
+                val request = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", OkHttpDownloader.DEFAULT_USER_AGENT)
+                    .header("Range", "bytes=$start-$end")
+                    .build()
+                httpClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful && response.code != 206) {
+                        throw IllegalStateException("HTTP ${response.code} for chunk $start-$end")
+                    }
+                    return response.body.bytes()
+                }
+            } catch (e: Exception) {
+                lastError = e
+            }
+        }
+        throw lastError ?: IllegalStateException("Failed to fetch chunk $start-$end")
+    }
+
+    private suspend fun downloadSingleStream(
+        url: String,
+        target: File,
+        onProgress: suspend (downloaded: Long, total: Long) -> Unit
+    ): Long {
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", OkHttpDownloader.DEFAULT_USER_AGENT)
+            .build()
+
+        httpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IllegalStateException("HTTP ${response.code} while downloading media")
+            }
+            val body = response.body
+            val totalLength = body.contentLength()
+            var copied = 0L
+
+            body.byteStream().use { input ->
+                FileOutputStream(target).use { output ->
+                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                    while (true) {
+                        if (isStopped) {
+                            throw IllegalStateException("Download cancelled")
+                        }
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        output.write(buffer, 0, read)
+                        copied += read
+                        onProgress(copied, totalLength)
+                    }
+                    output.flush()
+                }
+            }
+            return copied
+        }
+    }
+
     private suspend fun updateProgressAsync(
         videoUrl: String,
         notificationId: Int,
@@ -170,49 +320,6 @@ class VideoDownloadWorker(
             localAudioPath = null,
             errorMessage = null
         )
-    }
-
-    private suspend fun downloadFile(
-        url: String,
-        target: File,
-        onProgress: suspend (downloaded: Long, total: Long) -> Unit
-    ): Long {
-        val request = Request.Builder()
-            .url(url)
-            .header("User-Agent", OkHttpDownloader.DEFAULT_USER_AGENT)
-            .build()
-
-        httpClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                throw IllegalStateException("HTTP ${response.code} while downloading media")
-            }
-            val body = response.body
-            val totalLength = body.contentLength()
-            var copied = 0L
-            var lastReportedAt = 0L
-
-            body.byteStream().use { input ->
-                FileOutputStream(target).use { output ->
-                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                    while (true) {
-                        if (isStopped) {
-                            throw IllegalStateException("Download cancelled")
-                        }
-                        val read = input.read(buffer)
-                        if (read == -1) break
-                        output.write(buffer, 0, read)
-                        copied += read
-                        val now = System.currentTimeMillis()
-                        if (now - lastReportedAt >= 500L) {
-                            lastReportedAt = now
-                            onProgress(copied, totalLength)
-                        }
-                    }
-                    output.flush()
-                }
-            }
-            return copied
-        }
     }
 
     private fun createForegroundInfo(notificationId: Int, title: String, progress: Int): ForegroundInfo {
@@ -240,6 +347,9 @@ class VideoDownloadWorker(
     }
 
     companion object {
+        private const val CHUNK_SIZE_BYTES = 1024L * 1024L
+        private const val PARALLEL_CONNECTIONS = 4
+
         const val KEY_VIDEO_URL = "video_url"
         const val KEY_TITLE = "title"
         const val KEY_STREAM_VIDEO_URL = "stream_video_url"

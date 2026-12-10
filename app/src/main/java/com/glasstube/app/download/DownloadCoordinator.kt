@@ -45,9 +45,12 @@ class DownloadCoordinator(
         if (streamVideoUrl.isNullOrBlank() && streamAudioUrl.isNullOrBlank()) return
 
         val qualityLabel = if (audioOnly) {
-            "Audio ${resolvedAudio?.bitrateKbps ?: 128} kbps"
+            "Audio • ${resolvedAudio?.shortLabel ?: "Default"} (${resolvedAudio?.bitrateKbps ?: 128} kbps)"
         } else {
-            resolvedVideo?.qualityLabel ?: "Video"
+            val base = resolvedVideo?.qualityLabel ?: "Video"
+            if (resolvedVideo?.isVideoOnly == true && resolvedAudio != null && details.audioStreams.size > 1) {
+                "$base • ${resolvedAudio.shortLabel}"
+            } else base
         }
 
         val videoExt = if (resolvedVideo?.formatName?.contains("WEBM", ignoreCase = true) == true) {

@@ -40,8 +40,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -56,10 +54,6 @@ import com.glasstube.app.ui.theme.MonochromeGlassPill
 import com.glasstube.app.util.Formatters
 
 private enum class LibrarySection { DOWNLOADS, HISTORY }
-
-private val LibraryThumbnailFilter = ColorFilter.colorMatrix(
-    ColorMatrix().apply { setToSaturation(0.18f) }
-)
 
 @Composable
 fun LibraryScreen(
@@ -184,20 +178,23 @@ private fun DownloadItemCard(
                     model = download.thumbnailUrl,
                     contentDescription = download.title,
                     contentScale = ContentScale.Crop,
-                    colorFilter = LibraryThumbnailFilter,
                     modifier = Modifier.fillMaxSize()
                 )
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color(0x55000000))
-                )
-                Icon(
-                    imageVector = if (download.isAudioOnly) Icons.Rounded.Headphones else Icons.Rounded.PlayArrow,
-                    contentDescription = null,
-                    tint = MonochromeColors.PureLight,
-                    modifier = Modifier.size(28.dp)
-                )
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xB8000000))
+                        .padding(4.dp)
+                ) {
+                    Icon(
+                        imageVector = if (download.isAudioOnly) Icons.Rounded.Headphones else Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = MonochromeColors.PureLight,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.width(12.dp))
@@ -277,7 +274,6 @@ private fun HistoryItemCard(
                     model = entry.thumbnailUrl,
                     contentDescription = entry.title,
                     contentScale = ContentScale.Crop,
-                    colorFilter = LibraryThumbnailFilter,
                     modifier = Modifier.fillMaxSize()
                 )
                 if (progress > 0.02f) {

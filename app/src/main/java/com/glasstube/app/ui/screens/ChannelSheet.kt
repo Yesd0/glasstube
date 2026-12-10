@@ -33,10 +33,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -48,10 +44,6 @@ import com.glasstube.app.ui.theme.FrostedGlassCard
 import com.glasstube.app.ui.theme.MonochromeColors
 import com.glasstube.app.ui.theme.MonochromeGlassPill
 import com.glasstube.app.util.Formatters
-
-private val ChannelMonochrome = ColorFilter.colorMatrix(
-    ColorMatrix().apply { setToSaturation(0.15f) }
-)
 
 @Composable
 fun ChannelSheet(
@@ -126,17 +118,7 @@ fun ChannelSheet(
                                                 model = channel.bannerUrl,
                                                 contentDescription = null,
                                                 contentScale = ContentScale.Crop,
-                                                colorFilter = ChannelMonochrome,
                                                 modifier = Modifier.fillMaxSize()
-                                            )
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .background(
-                                                        Brush.verticalGradient(
-                                                            listOf(Color.Transparent, Color(0xAA000000))
-                                                        )
-                                                    )
                                             )
                                         }
                                     }
@@ -151,7 +133,6 @@ fun ChannelSheet(
                                             model = channel.avatarUrl,
                                             contentDescription = channel.name,
                                             contentScale = ContentScale.Crop,
-                                            colorFilter = ChannelMonochrome,
                                             modifier = Modifier
                                                 .size(58.dp)
                                                 .clip(CircleShape)

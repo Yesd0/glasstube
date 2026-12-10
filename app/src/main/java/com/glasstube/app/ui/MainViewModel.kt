@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.glasstube.app.GlassTubeApplication
+import com.glasstube.app.data.extractor.AudioStreamOption
 import com.glasstube.app.data.extractor.ChannelDetails
 import com.glasstube.app.data.extractor.ChannelSearchItem
 import com.glasstube.app.data.extractor.VideoDetails
@@ -279,12 +280,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun startDownload(
         details: VideoDetails,
         quality: VideoStreamOption?,
+        audio: AudioStreamOption?,
         audioOnly: Boolean
     ) {
         downloadCoordinator.enqueueVideoDownload(
             details = details,
             quality = quality,
-            audio = details.audioStreams.firstOrNull(),
+            audio = audio ?: details.audioStreams.firstOrNull(),
             audioOnly = audioOnly
         )
     }

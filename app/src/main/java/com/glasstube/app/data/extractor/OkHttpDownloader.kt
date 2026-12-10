@@ -1,7 +1,9 @@
 package com.glasstube.app.data.extractor
 
+import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.downloader.Request
@@ -11,14 +13,25 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /**
- * OkHttp-backed NewPipeExtractor Downloader with browser headers and rate-limit detection.
+ * Shared OkHttpClient and NewPipeExtractor Downloader using HTTP/2 connection pooling
+ * so stream extraction, ExoPlayer streaming, and parallel downloads reuse warm sockets.
  */
+object HttpClientProvider {
+    val sharedClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectionPool(ConnectionPool(12, 5, TimeUnit.MINUTES))
+            .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .writeTimeout(25, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
+}
+
 class OkHttpDownloader(
-    val client: OkHttpClient = OkHttpClient.Builder()
-        .readTimeout(30, TimeUnit.SECONDS)
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .build()
+    val client: OkHttpClient = HttpClientProvider.sharedClient
 ) : Downloader() {
 
     @Throws(IOException::class, ReCaptchaException::class)
