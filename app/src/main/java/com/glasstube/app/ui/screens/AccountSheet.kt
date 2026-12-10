@@ -66,7 +66,7 @@ fun AccountSheet(
     onRegister: (String, String, String, String, String) -> Unit,
     onUpdateProfile: (String, String) -> Unit,
     onSyncNow: () -> Unit,
-    onSaveConfig: (String, String, String) -> Unit,
+    onSaveConfig: (String, String, String, String, String) -> Unit,
     onClearToken: () -> Unit,
     onSignOut: () -> Unit,
     onClose: () -> Unit,
@@ -92,6 +92,12 @@ fun AccountSheet(
         mutableStateOf(state.session.avatarUrl)
     }
 
+    var firebaseProjectId by remember(state.config.firebaseProjectId) {
+        mutableStateOf(state.config.firebaseProjectId)
+    }
+    var firebaseApiKey by remember(state.config.firebaseApiKey) {
+        mutableStateOf(state.config.firebaseApiKey)
+    }
     var websiteUrl by remember(state.config.websiteUrl) {
         mutableStateOf(state.config.websiteUrl)
     }
@@ -400,17 +406,32 @@ fun AccountSheet(
                     }
 
                     Text(
-                        text = if (state.config.hasWriteToken) {
-                            "Site: ${state.config.websiteUrl} • GitHub write token saved"
-                        } else {
-                            "Site: ${state.config.websiteUrl} • Read-only mode (add token to register/sync from phone)"
+                        text = when {
+                            state.config.isFirebaseConfigured ->
+                                "Backend: Firebase (${state.config.firebaseProjectId}) • Auth + Firestore Sync"
+                            state.config.hasWriteToken ->
+                                "Backend: GitHub HTML (${state.config.websiteUrl}) • Write token saved"
+                            else ->
+                                "Backend: GitHub HTML (${state.config.websiteUrl}) • Add Firebase or GitHub token below"
                         },
                         style = MaterialTheme.typography.labelSmall
                     )
 
                     if (showSettings) {
                         GlassTextField(
-                            label = "Account Website URL",
+                            label = "Firebase Project ID (Recommended for Private Sync)",
+                            value = firebaseProjectId,
+                            placeholder = "my-glasstube-project",
+                            onValueChange = { firebaseProjectId = it }
+                        )
+                        GlassTextField(
+                            label = "Firebase Web API Key",
+                            value = firebaseApiKey,
+                            placeholder = "AIzaSy...",
+                            onValueChange = { firebaseApiKey = it }
+                        )
+                        GlassTextField(
+                            label = "Fallback Website URL",
                             value = websiteUrl,
                             placeholder = "https://yesd0.github.io/glasstube-web/",
                             onValueChange = { websiteUrl = it }
@@ -422,7 +443,7 @@ fun AccountSheet(
                             onValueChange = { githubRepo = it }
                         )
                         GlassTextField(
-                            label = "GitHub Fine-Grained Token (optional, Contents R/W)",
+                            label = "GitHub Fine-Grained Token (optional if using GitHub HTML)",
                             value = githubToken,
                             placeholder = if (state.config.hasWriteToken) "Saved (enter new token to replace)" else "github_pat_...",
                             isPassword = true,
@@ -433,7 +454,13 @@ fun AccountSheet(
                                 label = "Save Settings",
                                 selected = true,
                                 onClick = {
-                                    onSaveConfig(websiteUrl, githubRepo, githubToken)
+                                    onSaveConfig(
+                                        firebaseProjectId,
+                                        firebaseApiKey,
+                                        websiteUrl,
+                                        githubRepo,
+                                        githubToken
+                                    )
                                     githubToken = ""
                                 }
                             )

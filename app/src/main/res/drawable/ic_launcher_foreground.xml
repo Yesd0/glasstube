@@ -3,12 +3,12 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path
-        android:fillColor="#26FFFFFF"
-        android:strokeColor="#99FFFFFF"
-        android:strokeWidth="2"
-        android:pathData="M34,28L74,28A6,6 0 0,1 80,34L80,74A6,6 0 0,1 74,80L34,80A6,6 0 0,1 28,74L28,34A6,6 0 0,1 34,28Z" />
+    <!-- Pixel-art monochromatic YouTube badge -->
     <path
         android:fillColor="#F5F5F7"
-        android:pathData="M45,39L70,54L45,69Z" />
+        android:pathData="M28,32h52v4h-52zM24,36h60v36h-60zM28,72h52v4h-52z" />
+    <!-- Stepped pixel play triangle cutout -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M48,42h4v24h-4zM52,44h4v20h-4zM56,47h4v14h-4zM60,50h4v8h-4zM64,52h4v4h-4z" />
 </vector>

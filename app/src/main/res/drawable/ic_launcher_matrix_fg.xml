@@ -1,0 +1,13 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Dot-matrix monochrome YT symbol -->
+    <path
+        android:fillColor="#8C8C96"
+        android:pathData="M28,32h8v4h-8zM40,32h8v4h-8zM52,32h8v4h-8zM64,32h8v4h-8zM24,36h4v8h-4zM80,36h4v8h-4zM24,48h4v8h-4zM80,48h4v8h-4zM24,60h4v8h-4zM80,60h4v8h-4zM28,72h8v4h-8zM40,72h8v4h-8zM52,72h8v4h-8zM64,72h8v4h-8z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M46,42h4v4h-4zM46,48h4v4h-4zM46,54h4v4h-4zM46,60h4v4h-4zM52,45h4v4h-4zM52,51h4v4h-4zM52,57h4v4h-4zM58,48h4v4h-4zM58,54h4v4h-4zM64,51h4v4h-4z" />
+</vector>

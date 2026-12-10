@@ -101,16 +101,18 @@ fun Modifier.liquidGlassOverlay(
     hazeState: HazeState,
     shape: Shape = RoundedCornerShape(24.dp),
     borderWidth: Dp = 1.dp,
-    edgeRefractionWidth: Dp = 18.dp
+    edgeRefractionWidth: Dp = 18.dp,
+    refractionMultiplier: Float = 1.0f
 ): Modifier {
+    val clampedScale = refractionMultiplier.coerceIn(0.4f, 1.4f)
     val style = GlassStyle.clear.then {
         tint(Color.Transparent)
         optics(
             GlassOptics.clear.copy(
                 blurRadius = OpticalSizeValue.Fixed(1.5.dp),
-                refractionProfile = RefractionProfile.Edge(edgeRefractionWidth),
-                refractionStrength = 0.98f,
-                refractionDisplacement = 22.dp
+                refractionProfile = RefractionProfile.Edge(edgeRefractionWidth * clampedScale),
+                refractionStrength = (0.98f * clampedScale).coerceIn(0.3f, 1.25f),
+                refractionDisplacement = 22.dp * clampedScale
             )
         )
     }
@@ -132,6 +134,7 @@ fun ClearGlassCircleButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     size: Dp = 46.dp,
+    refractionMultiplier: Float = 1.0f,
     content: @Composable BoxScope.() -> Unit
 ) {
     Box(
@@ -141,7 +144,8 @@ fun ClearGlassCircleButton(
                 hazeState = hazeState,
                 shape = CircleShape,
                 borderWidth = 1.1.dp,
-                edgeRefractionWidth = 14.dp
+                edgeRefractionWidth = 14.dp,
+                refractionMultiplier = refractionMultiplier
             )
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,

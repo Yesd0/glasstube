@@ -55,7 +55,8 @@ fun HomeScreen(
     onLoadMore: () -> Unit,
     onVideoClick: (String) -> Unit,
     onChannelClick: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSaveToPlaylist: ((com.glasstube.app.data.extractor.VideoItem) -> Unit)? = null
 ) {
     val listState = rememberLazyListState()
     val shouldLoadMore by remember {
@@ -229,7 +230,8 @@ fun HomeScreen(
                     VideoFeedCard(
                         video = video,
                         onClick = { onVideoClick(video.url) },
-                        onChannelClick = { onChannelClick(video.channelUrl) }
+                        onChannelClick = { onChannelClick(video.channelUrl) },
+                        onSaveToPlaylist = onSaveToPlaylist?.let { cb -> { cb(video) } }
                     )
                 }
 

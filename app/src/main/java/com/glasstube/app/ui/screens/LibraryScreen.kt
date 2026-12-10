@@ -1,6 +1,7 @@
 package com.glasstube.app.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,15 +18,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlaylistPlay
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,26 +48,39 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.glasstube.app.data.account.AccountSession
 import com.glasstube.app.data.local.DownloadEntity
 import com.glasstube.app.data.local.DownloadStatus
+import com.glasstube.app.data.local.PlaylistEntity
+import com.glasstube.app.data.local.PlaylistItemEntity
 import com.glasstube.app.data.local.WatchHistoryEntity
 import com.glasstube.app.ui.theme.FrostedGlassCard
 import com.glasstube.app.ui.theme.MonochromeColors
 import com.glasstube.app.ui.theme.MonochromeGlassPill
 import com.glasstube.app.util.Formatters
 
-private enum class LibrarySection { DOWNLOADS, HISTORY }
-
+/**
+ * YouTube-style "You" Profile screen showing signed-in profile header, App Settings shortcut,
+ * Watch History strip/list, Playlists (Watch Later + custom playlists), and Offline Downloads.
+ */
 @Composable
 fun LibraryScreen(
+    session: AccountSession,
     downloads: List<DownloadEntity>,
     history: List<WatchHistoryEntity>,
+    playlists: List<PlaylistEntity>,
+    playlistItems: List<PlaylistItemEntity>,
     topContentPadding: Dp,
     bottomContentPadding: Dp,
+    onOpenAccount: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenPlaylist: (PlaylistEntity) -> Unit,
+    onOpenCreatePlaylist: () -> Unit,
     onPlayOffline: (DownloadEntity) -> Unit,
     onDeleteDownload: (DownloadEntity) -> Unit,
     onPlayHistoryVideo: (String) -> Unit,
@@ -69,7 +88,7 @@ fun LibraryScreen(
     onClearHistory: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var section by rememberSaveable { mutableStateOf(LibrarySection.DOWNLOADS) }
+    var expandFullHistory by rememberSaveable { mutableStateOf(false) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -78,80 +97,366 @@ fun LibraryScreen(
             bottom = bottomContentPadding
         )
     ) {
-        item(key = "library_controls") {
-            Row(
+        // YouTube-style Profile Banner
+        item(key = "you_profile_header") {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MonochromeGlassPill(
-                        label = "Downloads (${downloads.size})",
-                        icon = Icons.Rounded.DownloadDone,
-                        selected = section == LibrarySection.DOWNLOADS,
-                        onClick = { section = LibrarySection.DOWNLOADS }
-                    )
-                    MonochromeGlassPill(
-                        label = "History (${history.size})",
-                        icon = Icons.Rounded.History,
-                        selected = section == LibrarySection.HISTORY,
-                        onClick = { section = LibrarySection.HISTORY }
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(CircleShape)
+                            .border(1.dp, MonochromeColors.SpecularBright, CircleShape)
+                            .background(MonochromeColors.Graphite)
+                            .clickable(onClick = onOpenAccount),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        when {
+                            session.isSignedIn && session.avatarUrl.isNotBlank() -> {
+                                AsyncImage(
+                                    model = session.avatarUrl,
+                                    contentDescription = session.displayName,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            session.isSignedIn -> {
+                                val ch = (session.displayName.ifBlank { session.username })
+                                    .firstOrNull()?.uppercaseChar()?.toString() ?: "G"
+                                Text(
+                                    text = ch,
+                                    style = MaterialTheme.typography.headlineSmall.copy(
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                )
+                            }
+                            else -> {
+                                Icon(
+                                    imageVector = Icons.Rounded.Person,
+                                    contentDescription = "Profile",
+                                    tint = MonochromeColors.PureLight,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (session.isSignedIn) {
+                                session.displayName.ifBlank { session.username }
+                            } else {
+                                "Guest Profile"
+                            },
+                            style = MaterialTheme.typography.headlineSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (session.isSignedIn) {
+                                "@${session.username} • Synced Profile"
+                            } else {
+                                "Tap Account to sign in or sync"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
 
-                if (section == LibrarySection.HISTORY && history.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MonochromeGlassPill(
-                        label = "Clear",
-                        onClick = onClearHistory
+                        label = if (session.isSignedIn) "Account" else "Sign In",
+                        icon = Icons.Rounded.Person,
+                        selected = !session.isSignedIn,
+                        onClick = onOpenAccount
+                    )
+                    MonochromeGlassPill(
+                        label = "Settings",
+                        icon = Icons.Rounded.Settings,
+                        onClick = onOpenSettings
                     )
                 }
             }
             HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
         }
 
-        if (section == LibrarySection.DOWNLOADS) {
-            if (downloads.isEmpty()) {
-                item(key = "empty_downloads") {
-                    Box(modifier = Modifier.padding(16.dp)) {
-                        EmptyLibraryCard(
-                            icon = Icons.Rounded.Download,
-                            title = "No offline downloads",
-                            body = "Open any video and tap Download to save video or audio for offline playback."
+        // Watch History Carousel / Full List
+        item(key = "you_history_header") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "History (${history.size})",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                )
+                if (history.isNotEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MonochromeGlassPill(
+                            label = if (expandFullHistory) "Carousel" else "View all",
+                            onClick = { expandFullHistory = !expandFullHistory }
+                        )
+                        MonochromeGlassPill(
+                            label = "Clear",
+                            onClick = onClearHistory
                         )
                     }
                 }
-            } else {
-                items(downloads, key = { it.videoUrl }) { download ->
-                    DownloadItemRow(
-                        download = download,
-                        onPlay = { onPlayOffline(download) },
-                        onDelete = { onDeleteDownload(download) }
+            }
+        }
+
+        if (history.isEmpty()) {
+            item(key = "empty_history") {
+                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    EmptyLibraryCard(
+                        icon = Icons.Rounded.History,
+                        title = "No watch history yet",
+                        body = "Videos and Shorts you play appear here so you can resume anytime."
+                    )
+                }
+            }
+        } else if (!expandFullHistory) {
+            item(key = "history_carousel") {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(history.take(20), key = { "hist_card_${it.videoUrl}" }) { entry ->
+                        HistoryCarouselCard(
+                            entry = entry,
+                            onPlay = { onPlayHistoryVideo(entry.videoUrl) }
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
+            }
+        } else {
+            items(history, key = { "hist_row_${it.videoUrl}" }) { entry ->
+                HistoryItemRow(
+                    entry = entry,
+                    onPlay = { onPlayHistoryVideo(entry.videoUrl) },
+                    onDelete = { onDeleteHistoryItem(entry.videoUrl) }
+                )
+            }
+        }
+
+        // Playlists Section
+        item(key = "you_playlists_header") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Playlists (${playlists.size})",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                )
+                MonochromeGlassPill(
+                    label = "New",
+                    icon = Icons.Rounded.Add,
+                    onClick = onOpenCreatePlaylist
+                )
+            }
+        }
+
+        item(key = "you_playlists_row") {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                items(playlists, key = { it.id }) { playlist ->
+                    val items = playlistItems.filter { it.playlistId == playlist.id }
+                    PlaylistCard(
+                        playlist = playlist,
+                        items = items,
+                        onClick = { onOpenPlaylist(playlist) }
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
+        }
+
+        // Offline Downloads Section
+        item(key = "you_downloads_header") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Downloads (${downloads.size})",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                )
+            }
+        }
+
+        if (downloads.isEmpty()) {
+            item(key = "empty_downloads") {
+                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    EmptyLibraryCard(
+                        icon = Icons.Rounded.Download,
+                        title = "No offline downloads",
+                        body = "Open Player Controls on any video or Short and choose Download for offline playback."
                     )
                 }
             }
         } else {
-            if (history.isEmpty()) {
-                item(key = "empty_history") {
-                    Box(modifier = Modifier.padding(16.dp)) {
-                        EmptyLibraryCard(
-                            icon = Icons.Rounded.History,
-                            title = "Watch history is empty",
-                            body = "Videos you play are saved locally so you can resume right where you left off."
-                        )
-                    }
-                }
-            } else {
-                items(history, key = { it.videoUrl }) { entry ->
-                    HistoryItemRow(
-                        entry = entry,
-                        onPlay = { onPlayHistoryVideo(entry.videoUrl) },
-                        onDelete = { onDeleteHistoryItem(entry.videoUrl) }
+            items(downloads, key = { it.videoUrl }) { download ->
+                DownloadItemRow(
+                    download = download,
+                    onPlay = { onPlayOffline(download) },
+                    onDelete = { onDeleteDownload(download) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryCarouselCard(
+    entry: WatchHistoryEntity,
+    onPlay: () -> Unit
+) {
+    val progress = if (entry.durationSeconds > 0L) {
+        (entry.positionMs.toFloat() / (entry.durationSeconds * 1000f)).coerceIn(0f, 1f)
+    } else 0f
+
+    Column(
+        modifier = Modifier
+            .width(164.dp)
+            .clickable(onClick = onPlay)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .background(MonochromeColors.Smoke)
+        ) {
+            AsyncImage(
+                model = entry.thumbnailUrl,
+                contentDescription = entry.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            if (progress > 0.02f) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .background(Color(0x66000000))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(progress)
+                            .background(MonochromeColors.PureLight)
                     )
                 }
             }
         }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = entry.title,
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = entry.channelName,
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun PlaylistCard(
+    playlist: PlaylistEntity,
+    items: List<PlaylistItemEntity>,
+    onClick: () -> Unit
+) {
+    val coverUrl = items.firstOrNull()?.thumbnailUrl.orEmpty()
+    Column(
+        modifier = Modifier
+            .width(164.dp)
+            .clickable(onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .background(MonochromeColors.Graphite)
+                .border(0.8.dp, MonochromeColors.SpecularDim),
+            contentAlignment = Alignment.Center
+        ) {
+            if (coverUrl.isNotBlank()) {
+                AsyncImage(
+                    model = coverUrl,
+                    contentDescription = playlist.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.PlaylistPlay,
+                    contentDescription = null,
+                    tint = MonochromeColors.Silver,
+                    modifier = Modifier.size(34.dp)
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(5.dp)
+                    .background(Color(0xCC000000), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlaylistPlay,
+                    contentDescription = null,
+                    tint = MonochromeColors.PureLight,
+                    modifier = Modifier.size(13.dp)
+                )
+                Text(
+                    text = "${items.size}",
+                    style = MaterialTheme.typography.labelSmall.copy(color = MonochromeColors.PureLight)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = playlist.name,
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = "${items.size} video${if (items.size == 1) "" else "s"}",
+            style = MaterialTheme.typography.labelSmall
+        )
     }
 }
 
@@ -343,18 +648,18 @@ private fun EmptyLibraryCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(28.dp),
+                .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = MonochromeColors.Silver,
-                modifier = Modifier.size(38.dp)
+                modifier = Modifier.size(34.dp)
             )
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             Text(text = title, style = MaterialTheme.typography.titleMedium)
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(4.dp))
             Text(text = body, style = MaterialTheme.typography.bodyMedium)
         }
     }

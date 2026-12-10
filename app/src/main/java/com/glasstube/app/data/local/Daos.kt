@@ -97,3 +97,39 @@ interface SearchHistoryDao {
     @Query("DELETE FROM search_history")
     suspend fun clearAll()
 }
+
+@Dao
+interface PlaylistDao {
+    @Query("SELECT * FROM playlists ORDER BY CASE WHEN id = 'watch_later' THEN 0 ELSE 1 END, updatedAt DESC")
+    fun observeAllPlaylists(): Flow<List<PlaylistEntity>>
+
+    @Query("SELECT * FROM playlists ORDER BY updatedAt DESC")
+    suspend fun getAllPlaylists(): List<PlaylistEntity>
+
+    @Query("SELECT * FROM playlist_items ORDER BY addedAt DESC")
+    fun observeAllPlaylistItems(): Flow<List<PlaylistItemEntity>>
+
+    @Query("SELECT * FROM playlist_items ORDER BY addedAt DESC")
+    suspend fun getAllPlaylistItems(): List<PlaylistItemEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPlaylist(playlist: PlaylistEntity)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertPlaylistIfMissing(playlist: PlaylistEntity)
+
+    @Query("DELETE FROM playlists WHERE id = :playlistId")
+    suspend fun deletePlaylist(playlistId: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertItem(item: PlaylistItemEntity)
+
+    @Query("DELETE FROM playlist_items WHERE playlistId = :playlistId AND videoUrl = :videoUrl")
+    suspend fun removeItem(playlistId: String, videoUrl: String)
+
+    @Query("DELETE FROM playlist_items WHERE playlistId = :playlistId")
+    suspend fun clearPlaylistItems(playlistId: String)
+
+    @Query("UPDATE playlists SET updatedAt = :updatedAt WHERE id = :playlistId")
+    suspend fun touchPlaylist(playlistId: String, updatedAt: Long = System.currentTimeMillis())
+}

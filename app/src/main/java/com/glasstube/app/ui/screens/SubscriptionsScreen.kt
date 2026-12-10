@@ -54,7 +54,8 @@ fun SubscriptionsScreen(
     onRefresh: () -> Unit,
     onVideoClick: (String) -> Unit,
     onChannelClick: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSaveToPlaylist: ((com.glasstube.app.data.extractor.VideoItem) -> Unit)? = null
 ) {
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -182,7 +183,8 @@ fun SubscriptionsScreen(
                     VideoFeedCard(
                         video = video,
                         onClick = { onVideoClick(video.url) },
-                        onChannelClick = { onChannelClick(video.channelUrl) }
+                        onChannelClick = { onChannelClick(video.channelUrl) },
+                        onSaveToPlaylist = onSaveToPlaylist?.let { cb -> { cb(video) } }
                     )
                 }
             }

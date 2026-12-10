@@ -57,3 +57,28 @@ data class SearchHistoryEntity(
     @PrimaryKey val query: String,
     val searchedAt: Long = System.currentTimeMillis()
 )
+
+@Entity(tableName = "playlists")
+data class PlaylistEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val description: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "playlist_items",
+    primaryKeys = ["playlistId", "videoUrl"]
+)
+data class PlaylistItemEntity(
+    val playlistId: String,
+    val videoUrl: String,
+    val title: String,
+    val channelName: String,
+    val channelUrl: String,
+    val channelAvatarUrl: String = "",
+    val thumbnailUrl: String,
+    val durationSeconds: Long,
+    val addedAt: Long = System.currentTimeMillis()
+)

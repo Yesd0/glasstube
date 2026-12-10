@@ -134,7 +134,11 @@ class PlayerManager(
         }, MoreExecutors.directExecutor())
     }
 
-    fun playVideo(videoUrl: String, audioOnly: Boolean = _uiState.value.isAudioOnly) {
+    fun playVideo(
+        videoUrl: String,
+        audioOnly: Boolean = _uiState.value.isAudioOnly,
+        preferredQualityLabel: String = "Auto"
+    ) {
         streamLoadJob?.cancel()
         _uiState.update {
             it.copy(
@@ -154,7 +158,7 @@ class PlayerManager(
                     it > 3_000L && (details.durationSeconds <= 0L || it < details.durationSeconds * 1000L - 8_000L)
                 } ?: 0L
 
-                val defaultQuality = pickDefaultQuality(details.videoStreams)
+                val defaultQuality = pickDefaultQuality(details.videoStreams, preferredQualityLabel)
                 val defaultAudio = details.audioStreams.firstOrNull()
 
                 watchHistoryDao.upsert(
@@ -288,7 +292,7 @@ class PlayerManager(
     }
 
     fun setPlaybackSpeed(speed: Float) {
-        val clamped = speed.coerceIn(0.25f, 3.0f)
+        val clamped = (kotlin.math.round(speed * 10f) / 10f).coerceIn(0.1f, 10.0f)
         _controllerFlow.value?.setPlaybackSpeed(clamped)
         _uiState.update { it.copy(playbackSpeed = clamped) }
     }
@@ -407,8 +411,21 @@ class PlayerManager(
             .build()
     }
 
-    private fun pickDefaultQuality(options: List<VideoStreamOption>): VideoStreamOption? {
+    private fun pickDefaultQuality(
+        options: List<VideoStreamOption>,
+        preferredLabel: String = "Auto"
+    ): VideoStreamOption? {
         if (options.isEmpty()) return null
+        val targetHeight = when {
+            preferredLabel.startsWith("2160") -> 2160
+            preferredLabel.startsWith("1080") -> 1080
+            preferredLabel.startsWith("720") -> 720
+            preferredLabel.startsWith("480") -> 480
+            else -> null
+        }
+        if (targetHeight != null) {
+            return options.firstOrNull { it.height in 1..targetHeight } ?: options.last()
+        }
         return options.firstOrNull { it.height in 720..1080 } ?: options.first()
     }
 

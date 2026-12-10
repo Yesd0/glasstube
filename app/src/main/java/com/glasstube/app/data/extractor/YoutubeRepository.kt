@@ -203,10 +203,21 @@ class YoutubeRepository(
         }
 
         val filteredSearch = searchPage.videos.filter {
-            it.isShort || it.durationSeconds in 1L..75L
-        }.ifEmpty { searchPage.videos.filterNot { it.isLive } }
+            it.url.isNotBlank() && (it.isShort || it.durationSeconds in 1L..75L)
+        }.ifEmpty {
+            searchPage.videos.filter { it.url.isNotBlank() && !it.isLive }
+        }.ifEmpty {
+            if (page == null) {
+                runCatching {
+                    val altHandler = service.searchQHFactory.fromQuery("youtube shorts viral", emptyList(), "")
+                    mapInfoItems(SearchInfo.getInfo(service, altHandler).relatedItems).videos
+                        .filter { it.url.isNotBlank() && !it.isLive }
+                }.getOrDefault(emptyList())
+            } else emptyList()
+        }
 
         val combined = (channelShorts + filteredSearch)
+            .filter { it.url.isNotBlank() }
             .distinctBy { it.url }
 
         FeedPage(
@@ -231,7 +242,14 @@ class YoutubeRepository(
 
     suspend fun fetchVideoDetails(videoUrl: String): VideoDetails = withContext(Dispatchers.IO) {
         ensureInitialized()
-        val info = StreamInfo.getInfo(ServiceList.YouTube, videoUrl)
+        val normalizedUrl = normalizePlayableVideoUrl(videoUrl)
+        val info = runCatching {
+            StreamInfo.getInfo(ServiceList.YouTube, videoUrl)
+        }.recoverCatching {
+            StreamInfo.getInfo(ServiceList.YouTube, normalizedUrl)
+        }.getOrElse {
+            StreamInfo.getInfo(ServiceList.YouTube, normalizedUrl)
+        }
         val isLive = info.streamType == StreamType.LIVE_STREAM ||
             info.streamType == StreamType.AUDIO_LIVE_STREAM
 
@@ -439,5 +457,12 @@ class YoutubeRepository(
     private fun buildQualityLabel(resolution: String?, fps: Int): String {
         val base = resolution?.takeIf { it.isNotBlank() } ?: "Auto"
         return if (fps > 30 && !base.endsWith("60")) "$base$fps" else base
+    }
+
+    private fun normalizePlayableVideoUrl(rawUrl: String): String {
+        val trimmed = rawUrl.trim()
+        if ("/shorts/" !in trimmed) return trimmed
+        val id = trimmed.substringAfter("/shorts/").substringBefore("?").substringBefore("/")
+        return if (id.isNotBlank()) "https://www.youtube.com/watch?v=$id" else trimmed
     }
 }

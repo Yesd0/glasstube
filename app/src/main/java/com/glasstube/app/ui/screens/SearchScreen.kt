@@ -74,7 +74,8 @@ fun SearchScreen(
     onChannelClick: (String) -> Unit,
     onLoadMore: () -> Unit,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSaveToPlaylist: ((com.glasstube.app.data.extractor.VideoItem) -> Unit)? = null
 ) {
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
@@ -292,7 +293,8 @@ fun SearchScreen(
                         VideoFeedCard(
                             video = video,
                             onClick = { onVideoClick(video.url) },
-                            onChannelClick = { onChannelClick(video.channelUrl) }
+                            onChannelClick = { onChannelClick(video.channelUrl) },
+                            onSaveToPlaylist = onSaveToPlaylist?.let { cb -> { cb(video) } }
                         )
                     }
 

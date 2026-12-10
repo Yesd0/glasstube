@@ -331,6 +331,10 @@
     </section>
 
     <section class="glass hidden" id="syncCard">
+      <div class="title">Cloud Synced Playlists (<span id="plCount">0</span>)</div>
+      <div id="plList"></div>
+
+      <div style="height: 20px;"></div>
       <div class="title">Cloud Synced Subscriptions (<span id="subCount">0</span>)</div>
       <p class="sub">Synced automatically with your GlassTube Android app.</p>
       <div id="subsList"></div>
@@ -342,9 +346,17 @@
 
     <section class="glass">
       <details>
-        <summary>GitHub Auto-Save Settings (Required to write new accounts from browser)</summary>
+        <summary>Firebase & GitHub Sync Settings</summary>
         <div style="height: 12px;"></div>
-        <p class="sub">Paste a Fine-Grained GitHub Personal Access Token (<code>Contents: Read & Write</code> on <code>Yesd0/glasstube-web</code>). Stored only in this browser's <code>localStorage</code> and never written into <code>index.html</code>.</p>
+        <p class="sub">Optional Firebase Project ID & Web API Key for private Firebase Auth + Firestore sync, or GitHub Fine-Grained Token (<code>Contents: Read & Write</code> on <code>Yesd0/glasstube-web</code>). Stored only in browser <code>localStorage</code>.</p>
+        <div class="field">
+          <label for="fbProjectId">Firebase Project ID (optional)</label>
+          <input id="fbProjectId" type="text" placeholder="my-glasstube-project" />
+        </div>
+        <div class="field">
+          <label for="fbApiKey">Firebase Web API Key (optional)</label>
+          <input id="fbApiKey" type="text" placeholder="AIzaSy..." />
+        </div>
         <div class="field">
           <label for="ghRepo">GitHub Repository (owner/repo)</label>
           <input id="ghRepo" type="text" value="Yesd0/glasstube-web" />
@@ -354,7 +366,7 @@
           <input id="ghToken" type="password" placeholder="github_pat_..." />
         </div>
         <div class="pill-row">
-          <button id="btnSaveGh" type="button">Save Browser Token</button>
+          <button id="btnSaveGh" type="button">Save Browser Settings</button>
           <button id="btnDownloadHtml" type="button">Download Updated index.html</button>
           <button id="btnCopyDb" type="button">Copy Accounts JSON</button>
         </div>
@@ -372,6 +384,9 @@
     const LOCAL_DB_KEY = 'glasstube_local_db_override';
     const GH_REPO_KEY = 'glasstube_gh_repo';
     const GH_TOKEN_KEY = 'glasstube_gh_token';
+    const FB_PROJECT_KEY = 'glasstube_fb_project_id';
+    const FB_API_KEY = 'glasstube_fb_api_key';
+    const FB_SESSION_KEY = 'glasstube_fb_session';
     const SESSION_KEY = 'glasstube_logged_in_user';
 
     let db = loadInitialDb();
@@ -583,8 +598,26 @@
 
       const subs = currentUser.subscriptions || [];
       const hist = currentUser.watchHistory || [];
+      const pls = currentUser.playlists || [];
+      const plItems = currentUser.playlistItems || [];
+      document.getElementById('plCount').textContent = String(pls.length);
       document.getElementById('subCount').textContent = String(subs.length);
       document.getElementById('histCount').textContent = String(hist.length);
+
+      const plList = document.getElementById('plList');
+      plList.innerHTML = pls.length === 0
+        ? '<div class="item-meta">No playlists synced yet.</div>'
+        : pls.map(p => {
+          const cnt = plItems.filter(it => it.playlistId === p.id).length;
+          return `
+            <div class="list-item">
+              <div>
+                <div class="item-title">${escapeHtml(p.name)}</div>
+                <div class="item-meta">${cnt} video${cnt === 1 ? '' : 's'}</div>
+              </div>
+            </div>
+          `;
+        }).join('');
 
       const subsList = document.getElementById('subsList');
       subsList.innerHTML = subs.length === 0
@@ -636,13 +669,87 @@
       document.getElementById('loginPane').classList.add('hidden');
     };
 
+    function getFirebaseConfig() {
+      const projectId = (localStorage.getItem(FB_PROJECT_KEY) || '').trim();
+      const apiKey = (localStorage.getItem(FB_API_KEY) || '').trim();
+      return (projectId && apiKey) ? { projectId, apiKey } : null;
+    }
+
+    async function fbFetchUser(cfg, uid, idToken) {
+      const res = await fetch(
+        `https://firestore.googleapis.com/v1/projects/${cfg.projectId}/databases/(default)/documents/users/${uid}`,
+        { headers: { 'Authorization': `Bearer ${idToken}` } }
+      );
+      if (res.status === 404) return null;
+      if (!res.ok) throw new Error('Firestore read failed');
+      const doc = await res.json();
+      const blob = doc.fields && doc.fields.accountBlob && doc.fields.accountBlob.stringValue;
+      return blob ? JSON.parse(blob) : null;
+    }
+
+    async function fbWriteUser(cfg, uid, idToken, account) {
+      const res = await fetch(
+        `https://firestore.googleapis.com/v1/projects/${cfg.projectId}/databases/(default)/documents/users/${uid}`,
+        {
+          method: 'PATCH',
+          headers: {
+            'Authorization': `Bearer ${idToken}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            fields: {
+              username: { stringValue: account.username || '' },
+              displayName: { stringValue: account.displayName || '' },
+              avatarUrl: { stringValue: account.avatarUrl || '' },
+              updatedAt: { integerValue: String(account.updatedAt || Date.now()) },
+              accountBlob: { stringValue: JSON.stringify(account) }
+            }
+          })
+        }
+      );
+      if (!res.ok) throw new Error('Firestore write failed');
+    }
+
     document.getElementById('btnLogin').onclick = async () => {
-      await refreshFromRemoteIfPossible();
-      const id = document.getElementById('loginId').value.trim().toLowerCase();
+      const fb = getFirebaseConfig();
+      const id = document.getElementById('loginId').value.trim();
       const pw = document.getElementById('loginPw').value;
-      if (!id || !pw) return showStatus('authStatus', 'Enter username/email and password.');
+      if (!id || !pw) return showStatus('authStatus', 'Enter email/username and password.');
+
+      if (fb) {
+        try {
+          showStatus('authStatus', 'Signing in via Firebase...');
+          const res = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${fb.apiKey}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email: id, password: pw, returnSecureToken: true })
+          });
+          const auth = await res.json();
+          if (!res.ok) throw new Error((auth.error && auth.error.message) || 'Firebase sign-in failed');
+          const remote = await fbFetchUser(fb, auth.localId, auth.idToken);
+          currentUser = remote || {
+            username: id.split('@')[0],
+            email: id,
+            displayName: auth.displayName || id.split('@')[0],
+            avatarUrl: '',
+            subscriptions: [],
+            watchHistory: [],
+            playlists: [],
+            playlistItems: []
+          };
+          localStorage.setItem(FB_SESSION_KEY, JSON.stringify({ uid: auth.localId, idToken: auth.idToken, refreshToken: auth.refreshToken }));
+          showStatus('authStatus', 'Signed in via Firebase & Cloud Firestore.');
+          renderProfile();
+        } catch (err) {
+          showStatus('authStatus', err.message);
+        }
+        return;
+      }
+
+      await refreshFromRemoteIfPossible();
+      const idLower = id.toLowerCase();
       const user = db.accounts.find(
-        a => (a.username || '').toLowerCase() === id || (a.email || '').toLowerCase() === id
+        a => (a.username || '').toLowerCase() === idLower || (a.email || '').toLowerCase() === idLower
       );
       if (!user) return showStatus('authStatus', 'No account found with that username or email.');
       const hash = await pbkdf2Hex(pw, user.salt);
@@ -654,13 +761,49 @@
     };
 
     document.getElementById('btnRegister').onclick = async () => {
-      await refreshFromRemoteIfPossible();
+      const fb = getFirebaseConfig();
       const username = document.getElementById('regUsername').value.trim();
       const email = document.getElementById('regEmail').value.trim();
       const displayName = document.getElementById('regDisplayName').value.trim() || username;
       const avatarUrl = document.getElementById('regAvatar').value.trim();
       const pw = document.getElementById('regPw').value;
 
+      if (fb) {
+        if (!email || pw.length < 6) {
+          return showStatus('authStatus', 'Enter valid email and password (6+ chars) for Firebase.');
+        }
+        try {
+          showStatus('authStatus', 'Creating Firebase account...');
+          const res = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${fb.apiKey}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email, password: pw, returnSecureToken: true })
+          });
+          const auth = await res.json();
+          if (!res.ok) throw new Error((auth.error && auth.error.message) || 'Firebase sign-up failed');
+          const account = {
+            username: username || email.split('@')[0],
+            email,
+            displayName: displayName || username || email.split('@')[0],
+            avatarUrl,
+            subscriptions: [],
+            watchHistory: [],
+            playlists: [],
+            playlistItems: [],
+            updatedAt: Date.now()
+          };
+          await fbWriteUser(fb, auth.localId, auth.idToken, account);
+          localStorage.setItem(FB_SESSION_KEY, JSON.stringify({ uid: auth.localId, idToken: auth.idToken, refreshToken: auth.refreshToken }));
+          currentUser = account;
+          showStatus('authStatus', 'Firebase account created & synced.');
+          renderProfile();
+        } catch (err) {
+          showStatus('authStatus', err.message);
+        }
+        return;
+      }
+
+      await refreshFromRemoteIfPossible();
       if (!username || pw.length < 4) {
         return showStatus('authStatus', 'Enter a username and at least 4 characters password.');
       }
@@ -683,6 +826,8 @@
         passwordHash,
         subscriptions: [],
         watchHistory: [],
+        playlists: [],
+        playlistItems: [],
         updatedAt: Date.now()
       };
       const nextDb = { ...db, accounts: [...db.accounts, account] };
@@ -697,6 +842,20 @@
       currentUser.displayName = document.getElementById('editDisplayName').value.trim() || currentUser.username;
       currentUser.avatarUrl = document.getElementById('editAvatarUrl').value.trim();
       currentUser.updatedAt = Date.now();
+      const fb = getFirebaseConfig();
+      const fbSessRaw = localStorage.getItem(FB_SESSION_KEY);
+      if (fb && fbSessRaw) {
+        try {
+          const fbSess = JSON.parse(fbSessRaw);
+          await fbWriteUser(fb, fbSess.uid, fbSess.idToken, currentUser);
+          showStatus('profileStatus', 'Profile synced to Cloud Firestore.');
+          renderProfile();
+          return;
+        } catch (err) {
+          showStatus('profileStatus', err.message);
+          return;
+        }
+      }
       const nextAccounts = db.accounts.map(a => a.username === currentUser.username ? currentUser : a);
       await persistDb({ ...db, accounts: nextAccounts }, 'profileStatus');
       renderProfile();
@@ -705,13 +864,16 @@
     document.getElementById('btnLogout').onclick = () => {
       currentUser = null;
       localStorage.removeItem(SESSION_KEY);
+      localStorage.removeItem(FB_SESSION_KEY);
       renderProfile();
     };
 
     document.getElementById('btnSaveGh').onclick = () => {
+      localStorage.setItem(FB_PROJECT_KEY, document.getElementById('fbProjectId').value.trim());
+      localStorage.setItem(FB_API_KEY, document.getElementById('fbApiKey').value.trim());
       localStorage.setItem(GH_REPO_KEY, document.getElementById('ghRepo').value.trim());
       localStorage.setItem(GH_TOKEN_KEY, document.getElementById('ghToken').value.trim());
-      showStatus('ghStatus', 'GitHub browser sync settings saved locally.');
+      showStatus('ghStatus', 'Firebase & GitHub settings saved locally.');
     };
 
     document.getElementById('btnDownloadHtml').onclick = () => {
@@ -730,13 +892,25 @@
     };
 
     (async function init() {
+      document.getElementById('fbProjectId').value = localStorage.getItem(FB_PROJECT_KEY) || '';
+      document.getElementById('fbApiKey').value = localStorage.getItem(FB_API_KEY) || '';
       document.getElementById('ghRepo').value = localStorage.getItem(GH_REPO_KEY) || 'Yesd0/glasstube-web';
       document.getElementById('ghToken').value = localStorage.getItem(GH_TOKEN_KEY) || '';
       await refreshFromRemoteIfPossible();
       updateStats();
-      const savedUser = localStorage.getItem(SESSION_KEY);
-      if (savedUser) {
-        currentUser = db.accounts.find(a => a.username === savedUser) || null;
+      const fb = getFirebaseConfig();
+      const fbSessRaw = localStorage.getItem(FB_SESSION_KEY);
+      if (fb && fbSessRaw) {
+        try {
+          const s = JSON.parse(fbSessRaw);
+          currentUser = await fbFetchUser(fb, s.uid, s.idToken);
+        } catch {}
+      }
+      if (!currentUser) {
+        const savedUser = localStorage.getItem(SESSION_KEY);
+        if (savedUser) {
+          currentUser = db.accounts.find(a => a.username === savedUser) || null;
+        }
       }
       renderProfile();
     })();

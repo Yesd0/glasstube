@@ -42,12 +42,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Subscriptions
-import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -71,15 +71,20 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import coil3.compose.AsyncImage
 import com.glasstube.app.data.account.AccountSession
+import com.glasstube.app.data.extractor.VideoItem
 import com.glasstube.app.ui.AppTab
 import com.glasstube.app.ui.MainViewModel
 import com.glasstube.app.ui.screens.AccountSheet
 import com.glasstube.app.ui.screens.ChannelSheet
+import com.glasstube.app.ui.screens.CreatePlaylistDialog
 import com.glasstube.app.ui.screens.ExpandedPlayerScreen
 import com.glasstube.app.ui.screens.HomeScreen
 import com.glasstube.app.ui.screens.LibraryScreen
 import com.glasstube.app.ui.screens.MiniPlayerCapsule
+import com.glasstube.app.ui.screens.PlaylistDetailSheet
+import com.glasstube.app.ui.screens.SaveToPlaylistDialog
 import com.glasstube.app.ui.screens.SearchScreen
+import com.glasstube.app.ui.screens.SettingsScreen
 import com.glasstube.app.ui.screens.ShortsScreen
 import com.glasstube.app.ui.screens.SubscriptionsScreen
 import com.glasstube.app.ui.theme.AmbientMonochromeBackdrop
@@ -143,17 +148,18 @@ class MainActivity : ComponentActivity() {
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         val state = viewModel.playerManager.uiState.value
-        if (state.isExpanded && state.isPlaying && !state.isAudioOnly) {
+        val autoPip = viewModel.appSettings.value.autoPip
+        if (autoPip && state.isExpanded && state.isPlaying && !state.isAudioOnly) {
             triggerPipMode()
         }
     }
 
     override fun onPictureInPictureModeChanged(
-        isInPictureInPictureMode: Boolean,
+        isInPictureInPictureInMode: Boolean,
         newConfig: Configuration
     ) {
-        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
-        viewModel.playerManager.setPipMode(isInPictureInPictureMode)
+        super.onPictureInPictureModeChanged(isInPictureInPictureInMode, newConfig)
+        viewModel.playerManager.setPipMode(isInPictureInPictureInMode)
     }
 
     private fun triggerPipMode() {
@@ -191,15 +197,22 @@ private fun GlassTubeRoot(
     onFullscreenChanged: (Boolean) -> Unit
 ) {
     val selectedTab by viewModel.selectedTab.collectAsState()
+    val appSettings by viewModel.appSettings.collectAsState()
     val homeState by viewModel.homeState.collectAsState()
     val shortsState by viewModel.shortsState.collectAsState()
     val searchState by viewModel.searchState.collectAsState()
     val accountState by viewModel.accountState.collectAsState()
+    val isSettingsOpen by viewModel.isSettingsOpen.collectAsState()
+    val activePlaylist by viewModel.activePlaylist.collectAsState()
+    val playlistPickerVideo by viewModel.playlistPickerVideo.collectAsState()
+    val isCreatePlaylistOpen by viewModel.isCreatePlaylistOpen.collectAsState()
     val searchHistory by viewModel.searchHistory.collectAsState()
     val subscriptions by viewModel.subscriptions.collectAsState()
     val subsFeedState by viewModel.subscriptionsFeedState.collectAsState()
     val watchHistory by viewModel.watchHistory.collectAsState()
     val downloads by viewModel.downloads.collectAsState()
+    val playlists by viewModel.playlists.collectAsState()
+    val playlistItems by viewModel.playlistItems.collectAsState()
     val channelState by viewModel.channelState.collectAsState()
     val playerState by viewModel.playerManager.uiState.collectAsState()
     val mediaController by viewModel.playerManager.controllerFlow.collectAsState()
@@ -212,11 +225,18 @@ private fun GlassTubeRoot(
     }
 
     BackHandler(
-        enabled = channelState.isOpen || playerState.isExpanded || searchState.isOpen || accountState.isOpen
+        enabled = channelState.isOpen ||
+            playerState.isExpanded ||
+            searchState.isOpen ||
+            accountState.isOpen ||
+            isSettingsOpen ||
+            activePlaylist != null
     ) {
         when {
             playerState.isFullscreen -> viewModel.playerManager.setFullscreen(false)
             playerState.isExpanded -> viewModel.playerManager.setExpanded(false)
+            isSettingsOpen -> viewModel.closeSettings()
+            activePlaylist != null -> viewModel.closePlaylist()
             channelState.isOpen -> viewModel.closeChannel()
             accountState.isOpen -> viewModel.closeAccountSheet()
             searchState.isOpen -> viewModel.closeSearch()
@@ -224,7 +244,7 @@ private fun GlassTubeRoot(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Backdrop + active tab content captured as hazeSource for clear refractive glass overlays
+        // Backdrop + active tab content captured cleanly by Haze for clear refractive overlays
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -246,7 +266,8 @@ private fun GlassTubeRoot(
                         onRefresh = viewModel::refreshHome,
                         onLoadMore = viewModel::loadMoreHome,
                         onVideoClick = viewModel::playVideo,
-                        onChannelClick = viewModel::openChannel
+                        onChannelClick = viewModel::openChannel,
+                        onSaveToPlaylist = viewModel::openSaveToPlaylist
                     )
                 }
 
@@ -254,16 +275,37 @@ private fun GlassTubeRoot(
                     ShortsScreen(
                         state = shortsState,
                         subscriptions = subscriptions,
+                        hazeState = hazeState,
                         isActive = selectedTab == AppTab.SHORTS &&
                             !playerState.isExpanded &&
                             !searchState.isOpen &&
                             !accountState.isOpen &&
+                            !isSettingsOpen &&
+                            activePlaylist == null &&
                             !channelState.isOpen,
                         bottomContentPadding = bottomPad,
                         onResolveDetails = viewModel::loadShortDetails,
                         onRefresh = viewModel::refreshShorts,
                         onLoadMore = viewModel::loadMoreShorts,
                         onOpenInFullPlayer = viewModel::playVideo,
+                        onSaveToPlaylist = { item, details ->
+                            val resolvedItem = if (details != null) {
+                                VideoItem(
+                                    url = details.url,
+                                    title = details.title,
+                                    channelName = details.channelName,
+                                    channelUrl = details.channelUrl,
+                                    thumbnailUrl = details.thumbnailUrl,
+                                    channelAvatarUrl = details.channelAvatarUrl,
+                                    durationSeconds = details.durationSeconds,
+                                    viewCount = details.viewCount,
+                                    uploadedText = details.uploadDate,
+                                    isLive = details.isLive,
+                                    isShort = true
+                                )
+                            } else item
+                            viewModel.openSaveToPlaylist(resolvedItem)
+                        },
                         onDownload = { details, quality, audio ->
                             viewModel.startDownload(details, quality, audio, audioOnly = false)
                         },
@@ -280,16 +322,24 @@ private fun GlassTubeRoot(
                         bottomContentPadding = bottomPad,
                         onRefresh = { viewModel.refreshSubscriptionsFeed() },
                         onVideoClick = viewModel::playVideo,
-                        onChannelClick = viewModel::openChannel
+                        onChannelClick = viewModel::openChannel,
+                        onSaveToPlaylist = viewModel::openSaveToPlaylist
                     )
                 }
 
                 AppTab.LIBRARY -> {
                     LibraryScreen(
+                        session = accountState.session,
                         downloads = downloads,
                         history = watchHistory,
+                        playlists = playlists,
+                        playlistItems = playlistItems,
                         topContentPadding = topPad,
                         bottomContentPadding = bottomPad,
+                        onOpenAccount = viewModel::openAccountSheet,
+                        onOpenSettings = viewModel::openSettings,
+                        onOpenPlaylist = viewModel::openPlaylist,
+                        onOpenCreatePlaylist = viewModel::openCreatePlaylist,
                         onPlayOffline = viewModel::playOffline,
                         onDeleteDownload = viewModel::deleteDownload,
                         onPlayHistoryVideo = viewModel::playVideo,
@@ -311,12 +361,14 @@ private fun GlassTubeRoot(
             AccountCircleButton(
                 session = accountState.session,
                 hazeState = hazeState,
+                refractionMultiplier = appSettings.edgeRefractionLevel,
                 onClick = viewModel::openAccountSheet,
                 modifier = Modifier.align(Alignment.CenterStart)
             )
 
             ClearGlassCircleButton(
                 hazeState = hazeState,
+                refractionMultiplier = appSettings.edgeRefractionLevel,
                 onClick = viewModel::openSearch,
                 modifier = Modifier.align(Alignment.CenterEnd)
             ) {
@@ -354,6 +406,7 @@ private fun GlassTubeRoot(
             LiquidGlassBottomBar(
                 selectedTab = selectedTab,
                 hazeState = hazeState,
+                refractionMultiplier = appSettings.edgeRefractionLevel,
                 onSelectTab = viewModel::selectTab
             )
         }
@@ -377,11 +430,12 @@ private fun GlassTubeRoot(
                     viewModel.openChannel(url)
                 },
                 onLoadMore = viewModel::loadMoreSearch,
-                onClose = viewModel::closeSearch
+                onClose = viewModel::closeSearch,
+                onSaveToPlaylist = viewModel::openSaveToPlaylist
             )
         }
 
-        // Account Authentication & Cloud Sync Overlay
+        // Account Auth & Cloud Sync Sheet
         AnimatedVisibility(
             visible = accountState.isOpen,
             enter = fadeIn(),
@@ -397,6 +451,49 @@ private fun GlassTubeRoot(
                 onClearToken = viewModel::clearAccountToken,
                 onSignOut = viewModel::signOutAccount,
                 onClose = viewModel::closeAccountSheet
+            )
+        }
+
+        // Playlist Detail Overlay
+        AnimatedVisibility(
+            visible = activePlaylist != null,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            val playlist = activePlaylist
+            if (playlist != null) {
+                val items = playlistItems.filter { it.playlistId == playlist.id }
+                PlaylistDetailSheet(
+                    playlist = playlist,
+                    items = items,
+                    onPlayVideo = { url ->
+                        viewModel.closePlaylist()
+                        viewModel.playVideo(url)
+                    },
+                    onRemoveItem = viewModel::removeVideoFromPlaylist,
+                    onDeletePlaylist = viewModel::deletePlaylist,
+                    onClose = viewModel::closePlaylist
+                )
+            }
+        }
+
+        // App Settings Overlay (App Icon Picker, Playback Defaults, Glass Refraction)
+        AnimatedVisibility(
+            visible = isSettingsOpen,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            SettingsScreen(
+                state = appSettings,
+                onSelectAppIcon = viewModel::selectAppIcon,
+                onSelectDefaultQuality = viewModel::setDefaultQuality,
+                onSelectSkipSeconds = viewModel::setSkipSeconds,
+                onToggleAutoPip = viewModel::setAutoPip,
+                onToggleStartAudioOnly = viewModel::setStartAudioOnly,
+                onSetRefractionLevel = viewModel::setEdgeRefractionLevel,
+                onClearHistory = viewModel::clearHistory,
+                onClearSearchHistory = viewModel::clearSearchHistory,
+                onClose = viewModel::closeSettings
             )
         }
 
@@ -429,6 +526,7 @@ private fun GlassTubeRoot(
                 state = playerState,
                 player = mediaController,
                 isSubscribed = isVideoChannelSubscribed,
+                skipSeconds = appSettings.skipSeconds,
                 onMinimize = { viewModel.playerManager.setExpanded(false) },
                 onTogglePlayPause = viewModel.playerManager::togglePlayPause,
                 onSeekTo = viewModel.playerManager::seekTo,
@@ -442,12 +540,34 @@ private fun GlassTubeRoot(
                 },
                 onEnterPip = onEnterPip,
                 onDownload = viewModel::startDownload,
+                onSaveToPlaylist = viewModel::openSaveDetailsToPlaylist,
                 onToggleSubscribe = viewModel::toggleSubscription,
                 onOpenChannel = { url ->
                     viewModel.playerManager.setExpanded(false)
                     viewModel.openChannel(url)
                 },
                 onPlayRelated = viewModel::playVideo
+            )
+        }
+
+        // Dialogs: Save Video to Playlist / Create Playlist
+        playlistPickerVideo?.let { video ->
+            SaveToPlaylistDialog(
+                video = video,
+                playlists = playlists,
+                playlistItems = playlistItems,
+                onToggleInPlaylist = viewModel::toggleVideoInPlaylist,
+                onCreatePlaylist = { name, desc ->
+                    viewModel.createPlaylist(name, desc, autoSaveVideo = video)
+                },
+                onDismiss = viewModel::closeSaveToPlaylist
+            )
+        }
+
+        if (isCreatePlaylistOpen) {
+            CreatePlaylistDialog(
+                onCreate = { name, desc -> viewModel.createPlaylist(name, desc) },
+                onDismiss = viewModel::closeCreatePlaylist
             )
         }
     }
@@ -457,11 +577,13 @@ private fun GlassTubeRoot(
 private fun AccountCircleButton(
     session: AccountSession,
     hazeState: HazeState,
+    refractionMultiplier: Float,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     ClearGlassCircleButton(
         hazeState = hazeState,
+        refractionMultiplier = refractionMultiplier,
         onClick = onClick,
         modifier = modifier
     ) {
@@ -506,6 +628,7 @@ private fun AccountCircleButton(
 private fun LiquidGlassBottomBar(
     selectedTab: AppTab,
     hazeState: HazeState,
+    refractionMultiplier: Float,
     onSelectTab: (AppTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -515,7 +638,8 @@ private fun LiquidGlassBottomBar(
             .liquidGlassOverlay(
                 hazeState = hazeState,
                 shape = RoundedCornerShape(30.dp),
-                edgeRefractionWidth = 22.dp
+                edgeRefractionWidth = 22.dp,
+                refractionMultiplier = refractionMultiplier
             )
             .padding(5.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -544,7 +668,7 @@ private fun LiquidGlassBottomBar(
         )
         BottomTabItem(
             tab = AppTab.LIBRARY,
-            icon = Icons.Rounded.VideoLibrary,
+            icon = Icons.Rounded.AccountCircle,
             selected = selectedTab == AppTab.LIBRARY,
             onClick = { onSelectTab(AppTab.LIBRARY) },
             modifier = Modifier.weight(1f)

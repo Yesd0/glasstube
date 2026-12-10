@@ -19,8 +19,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -46,7 +48,8 @@ fun VideoFeedCard(
     video: VideoItem,
     onClick: () -> Unit,
     onChannelClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSaveToPlaylist: (() -> Unit)? = null
 ) {
     Column(
         modifier = modifier
@@ -133,6 +136,20 @@ fun VideoFeedCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+
+            if (onSaveToPlaylist != null) {
+                IconButton(
+                    onClick = onSaveToPlaylist,
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlaylistAdd,
+                        contentDescription = "Save to playlist",
+                        tint = MonochromeColors.Silver,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
 

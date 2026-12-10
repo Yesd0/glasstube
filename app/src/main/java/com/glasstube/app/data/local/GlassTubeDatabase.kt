@@ -23,9 +23,11 @@ class DownloadConverters {
         SubscriptionEntity::class,
         WatchHistoryEntity::class,
         DownloadEntity::class,
-        SearchHistoryEntity::class
+        SearchHistoryEntity::class,
+        PlaylistEntity::class,
+        PlaylistItemEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 @TypeConverters(DownloadConverters::class)
@@ -34,6 +36,7 @@ abstract class GlassTubeDatabase : RoomDatabase() {
     abstract fun watchHistoryDao(): WatchHistoryDao
     abstract fun downloadDao(): DownloadDao
     abstract fun searchHistoryDao(): SearchHistoryDao
+    abstract fun playlistDao(): PlaylistDao
 
     companion object {
         @Volatile
@@ -51,6 +54,32 @@ abstract class GlassTubeDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS playlists (" +
+                        "id TEXT NOT NULL PRIMARY KEY, " +
+                        "name TEXT NOT NULL, " +
+                        "description TEXT NOT NULL DEFAULT '', " +
+                        "createdAt INTEGER NOT NULL, " +
+                        "updatedAt INTEGER NOT NULL)"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS playlist_items (" +
+                        "playlistId TEXT NOT NULL, " +
+                        "videoUrl TEXT NOT NULL, " +
+                        "title TEXT NOT NULL, " +
+                        "channelName TEXT NOT NULL, " +
+                        "channelUrl TEXT NOT NULL, " +
+                        "channelAvatarUrl TEXT NOT NULL DEFAULT '', " +
+                        "thumbnailUrl TEXT NOT NULL, " +
+                        "durationSeconds INTEGER NOT NULL, " +
+                        "addedAt INTEGER NOT NULL, " +
+                        "PRIMARY KEY(playlistId, videoUrl))"
+                )
+            }
+        }
+
         fun getInstance(context: Context): GlassTubeDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -58,7 +87,7 @@ abstract class GlassTubeDatabase : RoomDatabase() {
                     GlassTubeDatabase::class.java,
                     "glasstube.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { instance = it }
             }

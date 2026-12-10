@@ -1,5 +1,8 @@
 package com.glasstube.app.ui.screens
 
+import android.app.Activity
+import android.content.Context
+import android.media.AudioManager
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -7,8 +10,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -30,12 +34,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -45,11 +52,13 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Replay10
-import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -60,6 +69,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -69,7 +79,10 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -93,6 +106,17 @@ import com.glasstube.app.ui.theme.liquidGlassOverlay
 import com.glasstube.app.util.Formatters
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.delay
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+private enum class StageDragMode {
+    NONE,
+    HORIZONTAL_SEEK,
+    LEFT_BRIGHTNESS,
+    RIGHT_VOLUME,
+    CENTER_VERTICAL
+}
 
 @Composable
 fun MiniPlayerCapsule(
@@ -229,6 +253,7 @@ fun ExpandedPlayerScreen(
     state: PlayerUiState,
     player: Player?,
     isSubscribed: Boolean,
+    skipSeconds: Int = 10,
     onMinimize: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSeekTo: (Long) -> Unit,
@@ -240,24 +265,42 @@ fun ExpandedPlayerScreen(
     onToggleFullscreen: () -> Unit,
     onEnterPip: () -> Unit,
     onDownload: (VideoDetails, VideoStreamOption?, AudioStreamOption?, Boolean) -> Unit,
+    onSaveToPlaylist: ((VideoDetails) -> Unit)? = null,
     onToggleSubscribe: (String, String, String, Long) -> Unit,
     onOpenChannel: (String) -> Unit,
     onPlayRelated: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val activity = context as? Activity
+    val audioManager = remember(context) {
+        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
+
     var showControls by remember { mutableStateOf(true) }
-    var showQualityDialog by remember { mutableStateOf(false) }
-    var showAudioTrackDialog by remember { mutableStateOf(false) }
-    var showSpeedDialog by remember { mutableStateOf(false) }
-    var showDownloadDialog by remember { mutableStateOf(false) }
+    var showUnifiedMenu by remember { mutableStateOf(false) }
     var expandDescription by remember { mutableStateOf(false) }
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubPositionFraction by remember { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(showControls, state.isPlaying, isScrubbing) {
-        if (showControls && state.isPlaying && !isScrubbing) {
+    // Touch gesture HUD feedback states
+    var seekPreviewMs by remember { mutableStateOf<Long?>(null) }
+    var doubleTapFeedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    var isHold2xActive by remember { mutableStateOf(false) }
+    var speedBeforeHold by remember { mutableFloatStateOf(1.0f) }
+    var verticalOverlayLabel by remember { mutableStateOf<Pair<ImageVector, String>?>(null) }
+
+    LaunchedEffect(showControls, state.isPlaying, isScrubbing, showUnifiedMenu) {
+        if (showControls && state.isPlaying && !isScrubbing && !showUnifiedMenu) {
             delay(3_500L)
             showControls = false
+        }
+    }
+
+    LaunchedEffect(doubleTapFeedback) {
+        if (doubleTapFeedback != null) {
+            delay(650L)
+            doubleTapFeedback = null
         }
     }
 
@@ -277,7 +320,6 @@ fun ExpandedPlayerScreen(
                     }
                 )
         ) {
-            // Video / Audio Stage
             val stageModifier = if (state.isFullscreen || state.isInPipMode) {
                 Modifier.fillMaxSize()
             } else {
@@ -289,13 +331,152 @@ fun ExpandedPlayerScreen(
             Box(
                 modifier = stageModifier
                     .background(MonochromeColors.Obsidian)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
+                    .pointerInput(state.isInPipMode, skipSeconds, state.playbackSpeed) {
+                        if (state.isInPipMode) return@pointerInput
+                        detectTapGestures(
+                            onTap = { showControls = !showControls },
+                            onDoubleTap = { offset ->
+                                val width = size.width.toFloat().coerceAtLeast(1f)
+                                val frac = offset.x / width
+                                when {
+                                    frac < 0.38f -> {
+                                        onSkipBy(-skipSeconds * 1000L)
+                                        doubleTapFeedback = "-${skipSeconds}s" to false
+                                    }
+                                    frac > 0.62f -> {
+                                        onSkipBy(skipSeconds * 1000L)
+                                        doubleTapFeedback = "+${skipSeconds}s" to true
+                                    }
+                                    else -> onTogglePlayPause()
+                                }
+                            },
+                            onPress = {
+                                val awaiting = tryAwaitRelease()
+                                if (awaiting && isHold2xActive) {
+                                    isHold2xActive = false
+                                    onSetPlaybackSpeed(speedBeforeHold)
+                                } else if (isHold2xActive) {
+                                    isHold2xActive = false
+                                    onSetPlaybackSpeed(speedBeforeHold)
+                                }
+                            },
+                            onLongPress = {
+                                speedBeforeHold = state.playbackSpeed
+                                isHold2xActive = true
+                                onSetPlaybackSpeed(2.0f)
+                            }
+                        )
+                    }
+                    .pointerInput(
+                        state.isInPipMode,
+                        state.isFullscreen,
+                        state.durationMs,
+                        state.positionMs
                     ) {
-                        if (!state.isInPipMode) {
-                            showControls = !showControls
-                        }
+                        if (state.isInPipMode) return@pointerInput
+                        var mode = StageDragMode.NONE
+                        var totalDx = 0f
+                        var totalDy = 0f
+                        var startPosMs = 0L
+                        var brightnessLevel = 0.5f
+                        var volumeFloat = 0f
+
+                        detectDragGestures(
+                            onDragStart = { startOffset ->
+                                mode = StageDragMode.NONE
+                                totalDx = 0f
+                                totalDy = 0f
+                                startPosMs = state.positionMs
+
+                                val w = size.width.toFloat().coerceAtLeast(1f)
+                                val xFrac = startOffset.x / w
+                                val currentWinBright = activity?.window?.attributes?.screenBrightness
+                                    ?.takeIf { it in 0.0f..1.0f } ?: 0.5f
+                                brightnessLevel = currentWinBright
+
+                                val maxVol = audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                                    ?.coerceAtLeast(1) ?: 15
+                                val curVol = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 7
+                                volumeFloat = curVol.toFloat() / maxVol.toFloat()
+
+                                // Pre-tag region when vertical gesture begins
+                                mode = when {
+                                    xFrac < 0.35f -> StageDragMode.LEFT_BRIGHTNESS
+                                    xFrac > 0.65f -> StageDragMode.RIGHT_VOLUME
+                                    else -> StageDragMode.CENTER_VERTICAL
+                                }
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                totalDx += dragAmount.x
+                                totalDy += dragAmount.y
+                                val w = size.width.toFloat().coerceAtLeast(1f)
+                                val h = size.height.toFloat().coerceAtLeast(1f)
+
+                                if (abs(totalDx) > abs(totalDy) * 1.35f && abs(totalDx) > 20f) {
+                                    mode = StageDragMode.HORIZONTAL_SEEK
+                                }
+
+                                when (mode) {
+                                    StageDragMode.HORIZONTAL_SEEK -> {
+                                        if (state.durationMs > 0L) {
+                                            val deltaMs = ((totalDx / w) * 90_000f).toLong()
+                                            seekPreviewMs = (startPosMs + deltaMs).coerceIn(0L, state.durationMs)
+                                        }
+                                    }
+
+                                    StageDragMode.LEFT_BRIGHTNESS -> {
+                                        brightnessLevel = (brightnessLevel - dragAmount.y / (h * 0.9f))
+                                            .coerceIn(0.02f, 1.0f)
+                                        activity?.window?.let { win ->
+                                            val attrs = win.attributes
+                                            attrs.screenBrightness = brightnessLevel
+                                            win.attributes = attrs
+                                        }
+                                        val pct = (brightnessLevel * 100).roundToInt()
+                                        verticalOverlayLabel = Icons.Rounded.BrightnessHigh to "Brightness $pct%"
+                                    }
+
+                                    StageDragMode.RIGHT_VOLUME -> {
+                                        volumeFloat = (volumeFloat - dragAmount.y / (h * 0.9f))
+                                            .coerceIn(0f, 1f)
+                                        audioManager?.let { am ->
+                                            val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                                            val targetVol = (volumeFloat * maxVol).roundToInt()
+                                                .coerceIn(0, maxVol)
+                                            am.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
+                                        }
+                                        val pct = (volumeFloat * 100).roundToInt()
+                                        verticalOverlayLabel = Icons.Rounded.VolumeUp to "Volume $pct%"
+                                    }
+
+                                    else -> Unit
+                                }
+                            },
+                            onDragEnd = {
+                                when (mode) {
+                                    StageDragMode.HORIZONTAL_SEEK -> {
+                                        seekPreviewMs?.let { onSeekTo(it) }
+                                    }
+                                    StageDragMode.CENTER_VERTICAL -> {
+                                        if (totalDy > 140f) {
+                                            if (state.isFullscreen) onToggleFullscreen() else onMinimize()
+                                        } else if (totalDy < -140f && !state.isFullscreen) {
+                                            onToggleFullscreen()
+                                        }
+                                    }
+                                    else -> Unit
+                                }
+                                seekPreviewMs = null
+                                verticalOverlayLabel = null
+                                mode = StageDragMode.NONE
+                            },
+                            onDragCancel = {
+                                seekPreviewMs = null
+                                verticalOverlayLabel = null
+                                mode = StageDragMode.NONE
+                            }
+                        )
                     }
             ) {
                 if (state.isAudioOnly) {
@@ -332,8 +513,45 @@ fun ExpandedPlayerScreen(
                     }
                 }
 
-                // Custom Monochrome Liquid Glass Player HUD
-                androidx.compose.animation.AnimatedVisibility(
+                // Gesture overlays: Hold 2x, Double-Tap Seek, Scrub Time, Brightness / Volume
+                if (isHold2xActive) {
+                    GesturePillOverlay(
+                        icon = Icons.Rounded.FastForward,
+                        text = "2.0x Speed",
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 14.dp)
+                    )
+                }
+
+                seekPreviewMs?.let { preview ->
+                    GesturePillOverlay(
+                        icon = Icons.Rounded.FastForward,
+                        text = "${Formatters.formatMillis(preview)} / ${Formatters.formatMillis(state.durationMs)}",
+                        modifier = Modifier.align(Alignment.Center)
+                    )
+                }
+
+                doubleTapFeedback?.let { (label, forward) ->
+                    GesturePillOverlay(
+                        icon = if (forward) Icons.Rounded.FastForward else Icons.Rounded.FastRewind,
+                        text = label,
+                        modifier = Modifier
+                            .align(if (forward) Alignment.CenterEnd else Alignment.CenterStart)
+                            .padding(horizontal = 24.dp)
+                    )
+                }
+
+                verticalOverlayLabel?.let { (icon, label) ->
+                    GesturePillOverlay(
+                        icon = icon,
+                        text = label,
+                        modifier = Modifier.align(Alignment.Center)
+                    )
+                }
+
+                // Minimal HUD: Minimize + ONE unified Menu button + Play/Pause + Scrub bar + Fullscreen
+                AnimatedVisibility(
                     visible = showControls && !state.isInPipMode,
                     enter = fadeIn(),
                     exit = fadeOut(),
@@ -353,19 +571,13 @@ fun ExpandedPlayerScreen(
                             onSeekTo(targetMs)
                         },
                         onMinimize = onMinimize,
-                        onToggleAudioOnly = onToggleAudioOnly,
-                        onEnterPip = onEnterPip,
-                        onOpenQuality = { showQualityDialog = true },
-                        onOpenAudioTracks = { showAudioTrackDialog = true },
-                        onOpenSpeed = { showSpeedDialog = true },
+                        onOpenUnifiedMenu = { showUnifiedMenu = true },
                         onTogglePlayPause = onTogglePlayPause,
-                        onSkipBy = onSkipBy,
                         onToggleFullscreen = onToggleFullscreen
                     )
                 }
             }
 
-            // Below Video: Title, Channel, Actions, Related Videos
             if (!state.isFullscreen && !state.isInPipMode) {
                 when {
                     state.isLoadingStream && state.activeVideo == null -> {
@@ -416,12 +628,7 @@ fun ExpandedPlayerScreen(
                             isSubscribed = isSubscribed,
                             expandDescription = expandDescription,
                             onToggleDescription = { expandDescription = !expandDescription },
-                            onOpenQuality = { showQualityDialog = true },
-                            onOpenAudioTracks = { showAudioTrackDialog = true },
-                            onOpenSpeed = { showSpeedDialog = true },
-                            onToggleAudioOnly = onToggleAudioOnly,
-                            onOpenDownload = { showDownloadDialog = true },
-                            onEnterPip = onEnterPip,
+                            onOpenUnifiedMenu = { showUnifiedMenu = true },
                             onToggleSubscribe = onToggleSubscribe,
                             onOpenChannel = onOpenChannel,
                             onPlayRelated = onPlayRelated
@@ -432,60 +639,72 @@ fun ExpandedPlayerScreen(
         }
     }
 
-    val activeVideo = state.activeVideo
-    if (showQualityDialog && activeVideo != null) {
-        QualitySelectorDialog(
-            options = activeVideo.videoStreams,
-            selected = state.selectedQuality,
-            isAudioOnly = state.isAudioOnly,
+    if (showUnifiedMenu) {
+        UnifiedPlayerMenuDialog(
+            state = state,
+            onSetPlaybackSpeed = onSetPlaybackSpeed,
+            onToggleAudioOnly = onToggleAudioOnly,
+            onEnterPip = {
+                showUnifiedMenu = false
+                onEnterPip()
+            },
+            onToggleFullscreen = {
+                showUnifiedMenu = false
+                onToggleFullscreen()
+            },
+            onSaveToPlaylist = state.activeVideo?.let { details ->
+                onSaveToPlaylist?.let { cb ->
+                    {
+                        showUnifiedMenu = false
+                        cb(details)
+                    }
+                }
+            },
             onSelectQuality = { option ->
-                showQualityDialog = false
                 onSelectQuality(option)
             },
-            onSelectAudioOnly = {
-                showQualityDialog = false
-                if (!state.isAudioOnly) onToggleAudioOnly()
-            },
-            onDismiss = { showQualityDialog = false }
-        )
-    }
-
-    if (showAudioTrackDialog && activeVideo != null) {
-        AudioTrackSelectorDialog(
-            tracks = activeVideo.audioStreams,
-            selected = state.selectedAudio,
-            onSelectTrack = { track ->
-                showAudioTrackDialog = false
+            onSelectAudioTrack = { track ->
                 onSelectAudioTrack(track)
             },
-            onDismiss = { showAudioTrackDialog = false }
-        )
-    }
-
-    if (showSpeedDialog) {
-        SpeedSelectorDialog(
-            selectedSpeed = state.playbackSpeed,
-            onSelectSpeed = { speed ->
-                showSpeedDialog = false
-                onSetPlaybackSpeed(speed)
-            },
-            onDismiss = { showSpeedDialog = false }
-        )
-    }
-
-    if (showDownloadDialog && activeVideo != null) {
-        DownloadOptionsDialog(
-            details = activeVideo,
-            selectedAudio = state.selectedAudio ?: activeVideo.audioStreams.firstOrNull(),
             onDownloadVideo = { quality, audio ->
-                showDownloadDialog = false
-                onDownload(activeVideo, quality, audio, false)
+                val active = state.activeVideo ?: return@UnifiedPlayerMenuDialog
+                showUnifiedMenu = false
+                onDownload(active, quality, audio, false)
             },
             onDownloadAudio = { audio ->
-                showDownloadDialog = false
-                onDownload(activeVideo, null, audio, true)
+                val active = state.activeVideo ?: return@UnifiedPlayerMenuDialog
+                showUnifiedMenu = false
+                onDownload(active, null, audio, true)
             },
-            onDismiss = { showDownloadDialog = false }
+            onDismiss = { showUnifiedMenu = false }
+        )
+    }
+}
+
+@Composable
+private fun GesturePillOverlay(
+    icon: ImageVector,
+    text: String,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(Color(0x99000000))
+            .border(1.dp, MonochromeColors.SpecularBright, RoundedCornerShape(50))
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MonochromeColors.PureLight,
+            modifier = Modifier.size(16.dp)
+        )
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium.copy(color = MonochromeColors.PureLight)
         )
     }
 }
@@ -572,13 +791,8 @@ private fun PlayerHudOverlay(
     onScrubStart: (Float) -> Unit,
     onScrubEnd: () -> Unit,
     onMinimize: () -> Unit,
-    onToggleAudioOnly: () -> Unit,
-    onEnterPip: () -> Unit,
-    onOpenQuality: () -> Unit,
-    onOpenAudioTracks: () -> Unit,
-    onOpenSpeed: () -> Unit,
+    onOpenUnifiedMenu: () -> Unit,
     onTogglePlayPause: () -> Unit,
-    onSkipBy: (Long) -> Unit,
     onToggleFullscreen: () -> Unit
 ) {
     Box(
@@ -586,12 +800,12 @@ private fun PlayerHudOverlay(
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    listOf(Color(0xAA000000), Color(0x33000000), Color(0xC2000000))
+                    listOf(Color(0xAA000000), Color(0x28000000), Color(0xC2000000))
                 )
             )
             .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
-        // Top HUD bar
+        // Top HUD: Minimize + ONE unified control button for all settings/tools
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -607,100 +821,37 @@ private fun PlayerHudOverlay(
                 )
             }
 
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                MonochromeGlassPill(
-                    label = formatSpeedLabel(state.playbackSpeed),
-                    onClick = onOpenSpeed
-                )
-                MonochromeGlassPill(
-                    label = if (state.isAudioOnly) "Audio" else "Video",
-                    icon = if (state.isAudioOnly) Icons.Rounded.Headphones else Icons.Rounded.Videocam,
-                    selected = state.isAudioOnly,
-                    onClick = onToggleAudioOnly
-                )
-                if (!state.isOffline && state.activeVideo != null) {
-                    if (state.activeVideo.audioStreams.isNotEmpty()) {
-                        MonochromeGlassPill(
-                            label = state.selectedAudio?.shortLabel ?: "Audio Track",
-                            icon = Icons.Rounded.GraphicEq,
-                            onClick = onOpenAudioTracks
-                        )
+            MonochromeGlassPill(
+                label = buildString {
+                    append(state.selectedQuality?.qualityLabel ?: "Auto")
+                    if (abs(state.playbackSpeed - 1.0f) >= 0.05f) {
+                        append(" • ${formatSpeedLabel(state.playbackSpeed)}")
                     }
-                    MonochromeGlassPill(
-                        label = state.selectedQuality?.qualityLabel ?: "Auto",
-                        onClick = onOpenQuality
-                    )
-                }
-                if (!state.isAudioOnly) {
-                    IconButton(onClick = onEnterPip) {
-                        Icon(
-                            imageVector = Icons.Rounded.PictureInPictureAlt,
-                            contentDescription = "Picture in picture",
-                            tint = MonochromeColors.PureLight
-                        )
-                    }
-                }
-            }
+                    if (state.isAudioOnly) append(" • Audio")
+                },
+                icon = Icons.Rounded.Tune,
+                onClick = onOpenUnifiedMenu
+            )
         }
 
-        // Center playback controls
-        Row(
-            modifier = Modifier.align(Alignment.Center),
-            horizontalArrangement = Arrangement.spacedBy(24.dp),
-            verticalAlignment = Alignment.CenterVertically
+        // Single clean Center Play / Pause button (left/right skip handled by double-tap)
+        IconButton(
+            onClick = onTogglePlayPause,
+            modifier = Modifier
+                .align(Alignment.Center)
+                .size(58.dp)
+                .clip(CircleShape)
+                .background(Color(0x99FFFFFF))
+                .border(1.dp, MonochromeColors.PureLight, CircleShape)
         ) {
-            IconButton(
-                onClick = { onSkipBy(-10_000L) },
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(Color(0x55000000))
-                    .border(1.dp, MonochromeColors.SpecularMid, CircleShape)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Replay10,
-                    contentDescription = "Back 10 seconds",
-                    tint = MonochromeColors.PureLight
-                )
-            }
-
-            IconButton(
-                onClick = onTogglePlayPause,
-                modifier = Modifier
-                    .size(58.dp)
-                    .clip(CircleShape)
-                    .background(Color(0x99FFFFFF))
-                    .border(1.dp, MonochromeColors.PureLight, CircleShape)
-            ) {
-                Icon(
-                    imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = if (state.isPlaying) "Pause" else "Play",
-                    tint = MonochromeColors.Obsidian,
-                    modifier = Modifier.size(32.dp)
-                )
-            }
-
-            IconButton(
-                onClick = { onSkipBy(10_000L) },
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(Color(0x55000000))
-                    .border(1.dp, MonochromeColors.SpecularMid, CircleShape)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Forward10,
-                    contentDescription = "Forward 10 seconds",
-                    tint = MonochromeColors.PureLight
-                )
-            }
+            Icon(
+                imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                contentDescription = if (state.isPlaying) "Pause" else "Play",
+                tint = MonochromeColors.Obsidian,
+                modifier = Modifier.size(32.dp)
+            )
         }
 
-        // Bottom scrub bar & fullscreen
         val currentFraction = if (isScrubbing) {
             scrubFraction
         } else if (state.durationMs > 0L) {
@@ -756,12 +907,7 @@ private fun VideoDetailsBody(
     isSubscribed: Boolean,
     expandDescription: Boolean,
     onToggleDescription: () -> Unit,
-    onOpenQuality: () -> Unit,
-    onOpenAudioTracks: () -> Unit,
-    onOpenSpeed: () -> Unit,
-    onToggleAudioOnly: () -> Unit,
-    onOpenDownload: () -> Unit,
-    onEnterPip: () -> Unit,
+    onOpenUnifiedMenu: () -> Unit,
     onToggleSubscribe: (String, String, String, Long) -> Unit,
     onOpenChannel: (String) -> Unit,
     onPlayRelated: (String) -> Unit
@@ -803,142 +949,107 @@ private fun VideoDetailsBody(
         if (activeVideo != null) {
             item(key = "channel_row") {
                 Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                FrostedGlassCard(
-                    shape = RoundedCornerShape(20.dp),
-                    onClick = { onOpenChannel(activeVideo.channelUrl) }
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    FrostedGlassCard(
+                        shape = RoundedCornerShape(20.dp),
+                        onClick = { onOpenChannel(activeVideo.channelUrl) }
                     ) {
-                        Box(
+                        Row(
                             modifier = Modifier
-                                .size(42.dp)
-                                .clip(CircleShape)
-                                .background(MonochromeColors.Smoke)
-                                .border(1.dp, MonochromeColors.SpecularMid, CircleShape),
-                            contentAlignment = Alignment.Center
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (activeVideo.channelAvatarUrl.isNotBlank()) {
-                                AsyncImage(
-                                    model = activeVideo.channelAvatarUrl,
-                                    contentDescription = activeVideo.channelName,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.Person,
-                                    contentDescription = null,
-                                    tint = MonochromeColors.Silver
-                                )
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(CircleShape)
+                                    .background(MonochromeColors.Smoke)
+                                    .border(1.dp, MonochromeColors.SpecularMid, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (activeVideo.channelAvatarUrl.isNotBlank()) {
+                                    AsyncImage(
+                                        model = activeVideo.channelAvatarUrl,
+                                        contentDescription = activeVideo.channelName,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Person,
+                                        contentDescription = null,
+                                        tint = MonochromeColors.Silver
+                                    )
+                                }
                             }
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = activeVideo.channelName,
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (activeVideo.subscriberCount >= 0L) {
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = Formatters.formatCompactCount(
-                                        activeVideo.subscriberCount,
-                                        "subscribers"
-                                    ),
-                                    style = MaterialTheme.typography.labelSmall
+                                    text = activeVideo.channelName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
+                                if (activeVideo.subscriberCount >= 0L) {
+                                    Text(
+                                        text = Formatters.formatCompactCount(
+                                            activeVideo.subscriberCount,
+                                            "subscribers"
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
                             }
+                            MonochromeGlassPill(
+                                label = if (isSubscribed) "Subscribed" else "Subscribe",
+                                icon = if (isSubscribed) Icons.Rounded.Check else Icons.Rounded.Add,
+                                selected = isSubscribed,
+                                onClick = {
+                                    onToggleSubscribe(
+                                        activeVideo.channelUrl,
+                                        activeVideo.channelName,
+                                        activeVideo.channelAvatarUrl,
+                                        activeVideo.subscriberCount
+                                    )
+                                }
+                            )
                         }
-                        MonochromeGlassPill(
-                            label = if (isSubscribed) "Subscribed" else "Subscribe",
-                            icon = if (isSubscribed) Icons.Rounded.Check else Icons.Rounded.Add,
-                            selected = isSubscribed,
-                            onClick = {
-                                onToggleSubscribe(
-                                    activeVideo.channelUrl,
-                                    activeVideo.channelName,
-                                    activeVideo.channelAvatarUrl,
-                                    activeVideo.subscriberCount
-                                )
-                            }
-                        )
                     }
-                }
                 }
             }
 
-            item(key = "action_pills") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+            // ONE unified button opening Speed (0.1x-10x), Quality, Audio Tracks, Playlist, PiP & Download
+            item(key = "unified_control_button") {
+                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                     MonochromeGlassPill(
-                        label = if (state.isAudioOnly) "Audio Mode" else (state.selectedQuality?.qualityLabel ?: "Quality"),
+                        label = "Player Menu • ${state.selectedQuality?.qualityLabel ?: "Auto"} • ${formatSpeedLabel(state.playbackSpeed)}",
                         icon = Icons.Rounded.Tune,
-                        onClick = onOpenQuality
+                        onClick = onOpenUnifiedMenu
                     )
-                    if (activeVideo.audioStreams.isNotEmpty()) {
-                        MonochromeGlassPill(
-                            label = "Track: ${state.selectedAudio?.shortLabel ?: "Default"}",
-                            icon = Icons.Rounded.GraphicEq,
-                            onClick = onOpenAudioTracks
-                        )
-                    }
-                    MonochromeGlassPill(
-                        label = formatSpeedLabel(state.playbackSpeed),
-                        icon = Icons.Rounded.Speed,
-                        onClick = onOpenSpeed
-                    )
-                    MonochromeGlassPill(
-                        label = if (state.isAudioOnly) "Switch to Video" else "Audio Only",
-                        icon = if (state.isAudioOnly) Icons.Rounded.Videocam else Icons.Rounded.Headphones,
-                        selected = state.isAudioOnly,
-                        onClick = onToggleAudioOnly
-                    )
-                    MonochromeGlassPill(
-                        label = "Download",
-                        icon = Icons.Rounded.Download,
-                        onClick = onOpenDownload
-                    )
-                    if (!state.isAudioOnly) {
-                        MonochromeGlassPill(
-                            label = "PiP",
-                            icon = Icons.Rounded.PictureInPictureAlt,
-                            onClick = onEnterPip
-                        )
-                    }
                 }
             }
 
             if (activeVideo.description.isNotBlank()) {
                 item(key = "description") {
                     Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                    FrostedGlassCard(
-                        shape = RoundedCornerShape(18.dp),
-                        onClick = onToggleDescription
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Text(
-                                text = if (expandDescription) "Description (tap to collapse)" else "Description",
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = activeVideo.description,
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = if (expandDescription) Int.MAX_VALUE else 3,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        FrostedGlassCard(
+                            shape = RoundedCornerShape(18.dp),
+                            onClick = onToggleDescription
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                Text(
+                                    text = if (expandDescription) "Description (tap to collapse)" else "Description",
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = activeVideo.description,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = if (expandDescription) Int.MAX_VALUE else 3,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
-                    }
                     }
                 }
             }
@@ -964,166 +1075,228 @@ private fun VideoDetailsBody(
 }
 
 @Composable
-private fun QualitySelectorDialog(
-    options: List<VideoStreamOption>,
-    selected: VideoStreamOption?,
-    isAudioOnly: Boolean,
+private fun UnifiedPlayerMenuDialog(
+    state: PlayerUiState,
+    onSetPlaybackSpeed: (Float) -> Unit,
+    onToggleAudioOnly: () -> Unit,
+    onEnterPip: () -> Unit,
+    onToggleFullscreen: () -> Unit,
+    onSaveToPlaylist: (() -> Unit)?,
     onSelectQuality: (VideoStreamOption) -> Unit,
-    onSelectAudioOnly: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    Dialog(onDismissRequest = onDismiss) {
-        FrostedGlassCard(
-            shape = RoundedCornerShape(26.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Color(0xEE0C0C0E), RoundedCornerShape(26.dp))
-        ) {
-            Column(modifier = Modifier.padding(20.dp)) {
-                Text(
-                    text = "Playback Quality",
-                    style = MaterialTheme.typography.headlineSmall
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-
-                QualityOptionRow(
-                    title = "Audio Only (Background Saver)",
-                    subtitle = "Low data • Continues cleanly in background",
-                    isSelected = isAudioOnly,
-                    onClick = onSelectAudioOnly
-                )
-
-                options.forEach { option ->
-                    QualityOptionRow(
-                        title = option.qualityLabel,
-                        subtitle = "${option.formatName} • ${if (option.isVideoOnly) "Adaptive HD" else "Progressive"}",
-                        isSelected = !isAudioOnly && option.id == selected?.id,
-                        onClick = { onSelectQuality(option) }
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun AudioTrackSelectorDialog(
-    tracks: List<AudioStreamOption>,
-    selected: AudioStreamOption?,
-    onSelectTrack: (AudioStreamOption) -> Unit,
-    onDismiss: () -> Unit
-) {
-    Dialog(onDismissRequest = onDismiss) {
-        FrostedGlassCard(
-            shape = RoundedCornerShape(26.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Color(0xEE0C0C0E), RoundedCornerShape(26.dp))
-        ) {
-            Column(modifier = Modifier.padding(20.dp)) {
-                Text(
-                    text = "Audio Track",
-                    style = MaterialTheme.typography.headlineSmall
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "${tracks.size} available stream${if (tracks.size == 1) "" else "s"}",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-
-                tracks.forEach { track ->
-                    QualityOptionRow(
-                        title = track.shortLabel,
-                        subtitle = track.displayLabel,
-                        isSelected = track.id == selected?.id,
-                        onClick = { onSelectTrack(track) }
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SpeedSelectorDialog(
-    selectedSpeed: Float,
-    onSelectSpeed: (Float) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val speeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
-    Dialog(onDismissRequest = onDismiss) {
-        FrostedGlassCard(
-            shape = RoundedCornerShape(26.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Color(0xEE0C0C0E), RoundedCornerShape(26.dp))
-        ) {
-            Column(modifier = Modifier.padding(20.dp)) {
-                Text(
-                    text = "Playback Speed",
-                    style = MaterialTheme.typography.headlineSmall
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-
-                speeds.forEach { speed ->
-                    val label = if (speed == 1.0f) "Normal (1x)" else formatSpeedLabel(speed)
-                    QualityOptionRow(
-                        title = label,
-                        subtitle = if (speed < 1.0f) "Slower" else if (speed > 1.0f) "Faster" else "Standard rate",
-                        isSelected = kotlin.math.abs(selectedSpeed - speed) < 0.01f,
-                        onClick = { onSelectSpeed(speed) }
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DownloadOptionsDialog(
-    details: VideoDetails,
-    selectedAudio: AudioStreamOption?,
+    onSelectAudioTrack: (AudioStreamOption) -> Unit,
     onDownloadVideo: (VideoStreamOption, AudioStreamOption?) -> Unit,
     onDownloadAudio: (AudioStreamOption?) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val activeVideo = state.activeVideo
+    val selectedAudio = state.selectedAudio ?: activeVideo?.audioStreams?.firstOrNull()
+    var speedDraft by remember(state.playbackSpeed) { mutableFloatStateOf(state.playbackSpeed) }
+
     Dialog(onDismissRequest = onDismiss) {
         FrostedGlassCard(
             shape = RoundedCornerShape(26.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Color(0xEE0C0C0E), RoundedCornerShape(26.dp))
+                .heightIn(max = 560.dp)
+                .background(Color(0xF00B0B0E), RoundedCornerShape(26.dp))
         ) {
-            Column(modifier = Modifier.padding(20.dp)) {
-                Text(
-                    text = "Download for Offline",
-                    style = MaterialTheme.typography.headlineSmall
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                val audioHint = selectedAudio?.shortLabel ?: "Default"
-                Text(
-                    text = "Parallel fast download • Audio track: $audioHint",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                Spacer(modifier = Modifier.height(12.dp))
+            // Scrollable menu fixing overflow across all speed, track, quality & download controls
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Player Controls",
+                        style = MaterialTheme.typography.headlineSmall
+                    )
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close",
+                            tint = MonochromeColors.Silver
+                        )
+                    }
+                }
 
-                if (selectedAudio != null) {
-                    QualityOptionRow(
-                        title = "Audio Only (${selectedAudio.shortLabel})",
-                        subtitle = selectedAudio.displayLabel,
-                        isSelected = false,
-                        onClick = { onDownloadAudio(selectedAudio) }
+                // Speed-Up Bar (0.1x to 10.0x)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(MonochromeColors.GlassFillLow)
+                        .border(1.dp, MonochromeColors.SpecularMid, RoundedCornerShape(18.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Playback Speed",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            text = formatSpeedLabel(speedDraft),
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = MonochromeColors.PureLight
+                            )
+                        )
+                    }
+
+                    Slider(
+                        value = speedDraft,
+                        onValueChange = { raw ->
+                            val snapped = ((raw * 10f).roundToInt() / 10f).coerceIn(0.1f, 10.0f)
+                            speedDraft = snapped
+                            onSetPlaybackSpeed(snapped)
+                        },
+                        valueRange = 0.1f..10.0f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = MonochromeColors.PureLight,
+                            activeTrackColor = MonochromeColors.PureLight,
+                            inactiveTrackColor = MonochromeColors.GlassFillMid
+                        )
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("0.1x", style = MaterialTheme.typography.labelSmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            MonochromeGlassPill(
+                                label = "-0.1",
+                                icon = Icons.Rounded.Remove,
+                                onClick = {
+                                    val next = (speedDraft - 0.1f).coerceIn(0.1f, 10.0f)
+                                    speedDraft = next
+                                    onSetPlaybackSpeed(next)
+                                }
+                            )
+                            MonochromeGlassPill(
+                                label = "1x",
+                                selected = abs(speedDraft - 1.0f) < 0.05f,
+                                onClick = {
+                                    speedDraft = 1.0f
+                                    onSetPlaybackSpeed(1.0f)
+                                }
+                            )
+                            MonochromeGlassPill(
+                                label = "+0.1",
+                                icon = Icons.Rounded.Add,
+                                onClick = {
+                                    val next = (speedDraft + 0.1f).coerceIn(0.1f, 10.0f)
+                                    speedDraft = next
+                                    onSetPlaybackSpeed(next)
+                                }
+                            )
+                        }
+                        Text("10x", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+
+                // Quick actions: Audio Only, Fullscreen, PiP, Save to Playlist
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    MonochromeGlassPill(
+                        label = if (state.isAudioOnly) "Audio On" else "Audio Only",
+                        icon = if (state.isAudioOnly) Icons.Rounded.Headphones else Icons.Rounded.Videocam,
+                        selected = state.isAudioOnly,
+                        onClick = onToggleAudioOnly
+                    )
+                    MonochromeGlassPill(
+                        label = if (state.isFullscreen) "Exit Full" else "Fullscreen",
+                        icon = if (state.isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                        onClick = onToggleFullscreen
                     )
                 }
 
-                details.videoStreams.take(5).forEach { option ->
-                    QualityOptionRow(
-                        title = "Video ${option.qualityLabel}",
-                        subtitle = "${option.formatName} • ${if (option.isVideoOnly) "Video + $audioHint audio" else "Single file"}",
-                        isSelected = false,
-                        onClick = { onDownloadVideo(option, selectedAudio) }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (!state.isAudioOnly) {
+                        MonochromeGlassPill(
+                            label = "PiP",
+                            icon = Icons.Rounded.PictureInPictureAlt,
+                            onClick = onEnterPip
+                        )
+                    }
+                    if (onSaveToPlaylist != null) {
+                        MonochromeGlassPill(
+                            label = "Save to Playlist",
+                            icon = Icons.Rounded.PlaylistAdd,
+                            onClick = onSaveToPlaylist
+                        )
+                    }
+                }
+
+                if (activeVideo != null && !state.isOffline) {
+                    HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
+                    Text(
+                        text = "Playback Quality",
+                        style = MaterialTheme.typography.titleMedium
                     )
+                    activeVideo.videoStreams.forEach { option ->
+                        QualityOptionRow(
+                            title = option.qualityLabel,
+                            subtitle = "${option.formatName} • ${if (option.isVideoOnly) "Adaptive HD" else "Progressive"}",
+                            isSelected = !state.isAudioOnly && option.id == state.selectedQuality?.id,
+                            onClick = { onSelectQuality(option) }
+                        )
+                    }
+
+                    if (activeVideo.audioStreams.isNotEmpty()) {
+                        HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
+                        Text(
+                            text = "Audio Track (${activeVideo.audioStreams.size})",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        activeVideo.audioStreams.forEach { track ->
+                            QualityOptionRow(
+                                title = track.shortLabel,
+                                subtitle = track.displayLabel,
+                                isSelected = track.id == state.selectedAudio?.id,
+                                onClick = { onSelectAudioTrack(track) }
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
+                    Text(
+                        text = "Download Offline",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    if (selectedAudio != null) {
+                        QualityOptionRow(
+                            title = "Audio Only (${selectedAudio.shortLabel})",
+                            subtitle = selectedAudio.displayLabel,
+                            isSelected = false,
+                            onClick = { onDownloadAudio(selectedAudio) }
+                        )
+                    }
+                    activeVideo.videoStreams.take(6).forEach { option ->
+                        QualityOptionRow(
+                            title = "Video ${option.qualityLabel}",
+                            subtitle = "${option.formatName} • ${if (option.isVideoOnly) "Video + Audio" else "Single file"}",
+                            isSelected = false,
+                            onClick = { onDownloadVideo(option, selectedAudio) }
+                        )
+                    }
                 }
             }
         }
@@ -1131,12 +1304,11 @@ private fun DownloadOptionsDialog(
 }
 
 private fun formatSpeedLabel(speed: Float): String {
-    return when {
-        kotlin.math.abs(speed - 1.0f) < 0.01f -> "1x"
-        kotlin.math.abs(speed - 1.5f) < 0.01f -> "1.5x"
-        kotlin.math.abs(speed - 2.0f) < 0.01f -> "2x"
-        kotlin.math.abs(speed - 0.5f) < 0.01f -> "0.5x"
-        else -> "${speed}x"
+    val rounded = (speed * 10f).roundToInt() / 10f
+    return if (abs(rounded - rounded.toInt()) < 0.01f) {
+        "${rounded.toInt()}x"
+    } else {
+        String.format(Locale.US, "%.1fx", rounded)
     }
 }
 

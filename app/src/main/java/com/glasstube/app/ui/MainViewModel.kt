@@ -13,7 +13,11 @@ import com.glasstube.app.data.extractor.ChannelSearchItem
 import com.glasstube.app.data.extractor.VideoDetails
 import com.glasstube.app.data.extractor.VideoItem
 import com.glasstube.app.data.extractor.VideoStreamOption
+import com.glasstube.app.data.local.AppIconOption
+import com.glasstube.app.data.local.AppSettingsState
 import com.glasstube.app.data.local.DownloadEntity
+import com.glasstube.app.data.local.PlaylistEntity
+import com.glasstube.app.data.local.PlaylistItemEntity
 import com.glasstube.app.data.local.SearchHistoryEntity
 import com.glasstube.app.data.local.SubscriptionEntity
 import com.glasstube.app.data.local.WatchHistoryEntity
@@ -28,12 +32,13 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.schabi.newpipe.extractor.Page
+import java.util.UUID
 
 enum class AppTab(val label: String) {
     HOME("Home"),
     SHORTS("Shorts"),
     SUBSCRIPTIONS("Subs"),
-    LIBRARY("Library")
+    LIBRARY("You")
 }
 
 data class HomeFilterOption(
@@ -108,18 +113,20 @@ data class ChannelUiState(
 )
 
 /**
- * Shared root ViewModel driving Home (For You + Trending + quick filters),
- * vertical Shorts feed, dedicated Search with suggestions, GitHub HTML Account sync,
- * Subscriptions, Library, Channel views, and Player actions.
+ * Shared root ViewModel driving Home, Shorts, Search, Subscriptions, You Profile (History/Playlists/Downloads),
+ * Settings (App Icon switcher & playback preferences), Firebase/GitHub Account sync, and Player controls.
  */
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as GlassTubeApplication
     private val repository = app.youtubeRepository
     private val accountRepository = app.accountRepository
+    private val settingsRepository = app.appSettingsRepository
     private val database = app.database
     val playerManager = app.playerManager
     private val downloadCoordinator = app.downloadCoordinator
+
+    val appSettings: StateFlow<AppSettingsState> = settingsRepository.state
 
     private val _selectedTab = MutableStateFlow(AppTab.HOME)
     val selectedTab: StateFlow<AppTab> = _selectedTab.asStateFlow()
@@ -147,6 +154,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _channelState = MutableStateFlow(ChannelUiState())
     val channelState: StateFlow<ChannelUiState> = _channelState.asStateFlow()
 
+    private val _isSettingsOpen = MutableStateFlow(false)
+    val isSettingsOpen: StateFlow<Boolean> = _isSettingsOpen.asStateFlow()
+
+    private val _activePlaylist = MutableStateFlow<PlaylistEntity?>(null)
+    val activePlaylist: StateFlow<PlaylistEntity?> = _activePlaylist.asStateFlow()
+
+    private val _playlistPickerVideo = MutableStateFlow<VideoItem?>(null)
+    val playlistPickerVideo: StateFlow<VideoItem?> = _playlistPickerVideo.asStateFlow()
+
+    private val _isCreatePlaylistOpen = MutableStateFlow(false)
+    val isCreatePlaylistOpen: StateFlow<Boolean> = _isCreatePlaylistOpen.asStateFlow()
+
     val subscriptions: StateFlow<List<SubscriptionEntity>> = database.subscriptionDao()
         .observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
@@ -163,18 +182,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .observeRecent()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
+    val playlists: StateFlow<List<PlaylistEntity>> = database.playlistDao()
+        .observeAllPlaylists()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    val playlistItems: StateFlow<List<PlaylistItemEntity>> = database.playlistDao()
+        .observeAllPlaylistItems()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
     private var suggestionsJob: Job? = null
     private var homeLoadJob: Job? = null
     private var lastSeedSignature: String? = null
 
     init {
         viewModelScope.launch {
+            database.playlistDao().insertPlaylistIfMissing(
+                PlaylistEntity(
+                    id = WATCH_LATER_ID,
+                    name = "Watch Later",
+                    description = "Saved videos to watch later"
+                )
+            )
+        }
+
+        viewModelScope.launch {
             subscriptions.collect { subs ->
                 refreshSubscriptionsFeed(subs)
             }
         }
 
-        // Refresh personalized For You recommendations automatically when history/searches/subs change.
         viewModelScope.launch {
             combine(
                 database.watchHistoryDao().observeAll(),
@@ -222,6 +258,111 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _selectedTab.value = tab
     }
 
+    // --- App Settings ---
+    fun openSettings() { _isSettingsOpen.value = true }
+    fun closeSettings() { _isSettingsOpen.value = false }
+    fun selectAppIcon(option: AppIconOption) = settingsRepository.selectAppIcon(option)
+    fun setDefaultQuality(q: String) = settingsRepository.setDefaultQuality(q)
+    fun setSkipSeconds(sec: Int) = settingsRepository.setSkipSeconds(sec)
+    fun setAutoPip(enabled: Boolean) = settingsRepository.setAutoPip(enabled)
+    fun setStartAudioOnly(enabled: Boolean) = settingsRepository.setStartAudioOnly(enabled)
+    fun setEdgeRefractionLevel(level: Float) = settingsRepository.setEdgeRefractionLevel(level)
+
+    fun clearSearchHistory() {
+        viewModelScope.launch { database.searchHistoryDao().clearAll() }
+    }
+
+    // --- Playlists ---
+    fun openPlaylist(playlist: PlaylistEntity) { _activePlaylist.value = playlist }
+    fun closePlaylist() { _activePlaylist.value = null }
+    fun openCreatePlaylist() { _isCreatePlaylistOpen.value = true }
+    fun closeCreatePlaylist() { _isCreatePlaylistOpen.value = false }
+
+    fun openSaveToPlaylist(video: VideoItem) {
+        _playlistPickerVideo.value = video
+    }
+
+    fun openSaveDetailsToPlaylist(details: VideoDetails) {
+        _playlistPickerVideo.value = VideoItem(
+            url = details.url,
+            title = details.title,
+            channelName = details.channelName,
+            channelUrl = details.channelUrl,
+            thumbnailUrl = details.thumbnailUrl,
+            channelAvatarUrl = details.channelAvatarUrl,
+            durationSeconds = details.durationSeconds,
+            viewCount = details.viewCount,
+            uploadedText = details.uploadDate,
+            isLive = details.isLive
+        )
+    }
+
+    fun closeSaveToPlaylist() { _playlistPickerVideo.value = null }
+
+    fun createPlaylist(name: String, description: String, autoSaveVideo: VideoItem? = null) {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) return
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val entity = PlaylistEntity(
+                id = "pl_${UUID.randomUUID().toString().take(8)}",
+                name = cleanName,
+                description = description.trim(),
+                createdAt = now,
+                updatedAt = now
+            )
+            database.playlistDao().upsertPlaylist(entity)
+            if (autoSaveVideo != null) {
+                database.playlistDao().upsertItem(autoSaveVideo.toPlaylistItem(entity.id))
+            }
+        }
+    }
+
+    fun toggleVideoInPlaylist(playlistId: String, video: VideoItem) {
+        viewModelScope.launch {
+            val exists = playlistItems.value.any {
+                it.playlistId == playlistId && it.videoUrl == video.url
+            }
+            if (exists) {
+                database.playlistDao().removeItem(playlistId, video.url)
+            } else {
+                database.playlistDao().upsertItem(video.toPlaylistItem(playlistId))
+            }
+            database.playlistDao().touchPlaylist(playlistId)
+        }
+    }
+
+    fun removeVideoFromPlaylist(playlistId: String, videoUrl: String) {
+        viewModelScope.launch {
+            database.playlistDao().removeItem(playlistId, videoUrl)
+            database.playlistDao().touchPlaylist(playlistId)
+        }
+    }
+
+    fun deletePlaylist(playlistId: String) {
+        if (playlistId == WATCH_LATER_ID) return
+        viewModelScope.launch {
+            database.playlistDao().clearPlaylistItems(playlistId)
+            database.playlistDao().deletePlaylist(playlistId)
+            if (_activePlaylist.value?.id == playlistId) {
+                _activePlaylist.value = null
+            }
+        }
+    }
+
+    private fun VideoItem.toPlaylistItem(playlistId: String) = PlaylistItemEntity(
+        playlistId = playlistId,
+        videoUrl = url,
+        title = title,
+        channelName = channelName,
+        channelUrl = channelUrl,
+        channelAvatarUrl = channelAvatarUrl,
+        thumbnailUrl = thumbnailUrl,
+        durationSeconds = durationSeconds,
+        addedAt = System.currentTimeMillis()
+    )
+
+    // --- Home Feed & Filters ---
     fun selectHomeFilter(filterKey: String) {
         val option = HomeFilterOptions.firstOrNull { it.key == filterKey } ?: HomeFilterOptions.first()
         homeLoadJob?.cancel()
@@ -360,6 +501,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // --- Shorts ---
     fun refreshShorts() {
         viewModelScope.launch {
             _shortsState.update { it.copy(isLoading = true, errorMessage = null) }
@@ -423,6 +565,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return details
     }
 
+    // --- Account & Cloud Sync ---
     fun openAccountSheet() {
         _accountState.update {
             it.copy(
@@ -446,7 +589,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     identifier = identifier,
                     password = password,
                     localSubscriptions = database.subscriptionDao().getAll(),
-                    localHistory = database.watchHistoryDao().getAll()
+                    localHistory = database.watchHistoryDao().getAll(),
+                    localPlaylists = database.playlistDao().getAllPlaylists(),
+                    localPlaylistItems = database.playlistDao().getAllPlaylistItems()
                 )
             }.onSuccess { outcome ->
                 applyMergedAccountData(outcome)
@@ -478,7 +623,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     avatarUrl = avatarUrl,
                     password = password,
                     localSubscriptions = database.subscriptionDao().getAll(),
-                    localHistory = database.watchHistoryDao().getAll()
+                    localHistory = database.watchHistoryDao().getAll(),
+                    localPlaylists = database.playlistDao().getAllPlaylists(),
+                    localPlaylistItems = database.playlistDao().getAllPlaylistItems()
                 )
             }.onSuccess { outcome ->
                 applyMergedAccountData(outcome)
@@ -500,6 +647,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 accountRepository.syncAccount(
                     localSubscriptions = database.subscriptionDao().getAll(),
                     localHistory = database.watchHistoryDao().getAll(),
+                    localPlaylists = database.playlistDao().getAllPlaylists(),
+                    localPlaylistItems = database.playlistDao().getAllPlaylistItems(),
                     updatedDisplayName = displayName,
                     updatedAvatarUrl = avatarUrl
                 )
@@ -522,7 +671,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             runCatching {
                 accountRepository.syncAccount(
                     localSubscriptions = database.subscriptionDao().getAll(),
-                    localHistory = database.watchHistoryDao().getAll()
+                    localHistory = database.watchHistoryDao().getAll(),
+                    localPlaylists = database.playlistDao().getAllPlaylists(),
+                    localPlaylistItems = database.playlistDao().getAllPlaylistItems()
                 )
             }.onSuccess { outcome ->
                 applyMergedAccountData(outcome)
@@ -537,12 +688,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun saveAccountConfig(websiteUrl: String, githubRepo: String, githubToken: String) {
-        accountRepository.saveConfig(websiteUrl, githubRepo, githubToken)
+    fun saveAccountConfig(
+        firebaseProjectId: String,
+        firebaseApiKey: String,
+        websiteUrl: String,
+        githubRepo: String,
+        githubToken: String
+    ) {
+        accountRepository.saveConfig(firebaseProjectId, firebaseApiKey, websiteUrl, githubRepo, githubToken)
         _accountState.update {
             it.copy(
                 config = accountRepository.getConfig(),
-                statusMessage = "Website sync settings saved."
+                statusMessage = "Account backend settings saved."
             )
         }
     }
@@ -574,6 +731,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         outcome.mergedHistory.forEach { item ->
             database.watchHistoryDao().upsert(item)
         }
+        outcome.mergedPlaylists.forEach { pl ->
+            database.playlistDao().upsertPlaylist(pl)
+        }
+        outcome.mergedPlaylistItems.forEach { item ->
+            database.playlistDao().upsertItem(item)
+        }
         _accountState.update {
             it.copy(
                 session = outcome.session,
@@ -584,6 +747,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // --- Search ---
     fun openSearch() {
         _searchState.update { it.copy(isOpen = true) }
     }
@@ -774,7 +938,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun playVideo(videoUrl: String) {
         _searchState.update { it.copy(isOpen = false) }
-        playerManager.playVideo(videoUrl)
+        val defaultAudioOnly = if (playerManager.uiState.value.hasActiveSession) {
+            playerManager.uiState.value.isAudioOnly
+        } else {
+            settingsRepository.state.value.startAudioOnly
+        }
+        playerManager.playVideo(
+            videoUrl = videoUrl,
+            audioOnly = defaultAudioOnly,
+            preferredQualityLabel = settingsRepository.state.value.defaultQualityLabel
+        )
     }
 
     fun playOffline(download: DownloadEntity) {
@@ -809,5 +982,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             database.watchHistoryDao().clearAll()
         }
+    }
+
+    companion object {
+        const val WATCH_LATER_ID = "watch_later"
     }
 }

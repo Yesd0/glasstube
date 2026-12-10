@@ -2,6 +2,7 @@ package com.glasstube.app.ui.screens
 
 import android.net.Uri
 import android.os.Bundle
+import android.view.LayoutInflater
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.VolumeUp
@@ -41,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,6 +66,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -70,6 +74,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
+import com.glasstube.app.R
 import com.glasstube.app.data.extractor.AudioStreamOption
 import com.glasstube.app.data.extractor.VideoDetails
 import com.glasstube.app.data.extractor.VideoItem
@@ -82,8 +87,7 @@ import com.glasstube.app.ui.theme.FrostedGlassCard
 import com.glasstube.app.ui.theme.MonochromeColors
 import com.glasstube.app.ui.theme.MonochromeGlassPill
 import com.glasstube.app.util.Formatters
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
+import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.delay
 
 @OptIn(UnstableApi::class)
@@ -91,12 +95,14 @@ import kotlinx.coroutines.delay
 fun ShortsScreen(
     state: ShortsUiState,
     subscriptions: List<SubscriptionEntity>,
+    hazeState: HazeState,
     isActive: Boolean,
     bottomContentPadding: Dp,
     onResolveDetails: suspend (String) -> VideoDetails,
     onRefresh: () -> Unit,
     onLoadMore: () -> Unit,
     onOpenInFullPlayer: (String) -> Unit,
+    onSaveToPlaylist: (VideoItem, VideoDetails?) -> Unit,
     onDownload: (VideoDetails, VideoStreamOption?, AudioStreamOption?) -> Unit,
     onChannelClick: (String) -> Unit,
     onToggleSubscribe: (String, String, String, Long) -> Unit,
@@ -113,6 +119,8 @@ fun ShortsScreen(
     var hasFirstFrame by remember { mutableStateOf(false) }
     var showTapHud by remember { mutableStateOf(false) }
     var isAppForeground by remember { mutableStateOf(true) }
+    var currentShortUrl by remember { mutableStateOf<String?>(null) }
+    var fallbackTrigger by remember { mutableIntStateOf(0) }
 
     val exoPlayer = remember(context) {
         val loadControl = DefaultLoadControl.Builder()
@@ -150,11 +158,31 @@ fun ShortsScreen(
                 isBuffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) {
                     hasFirstFrame = true
+                    currentShortUrl?.let { errorUrls.remove(it) }
                 }
             }
 
             override fun onRenderedFirstFrame() {
                 hasFirstFrame = true
+                isBuffering = false
+                currentShortUrl?.let { errorUrls.remove(it) }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                val activeUrl = currentShortUrl ?: return
+                val details = detailsCache[activeUrl]
+                if (fallbackTrigger == 0 && details != null) {
+                    val progressive = details.videoStreams.firstOrNull { !it.isVideoOnly }
+                    if (progressive != null) {
+                        fallbackTrigger++
+                        exoPlayer.setMediaItem(buildShortMediaItem(details, forceProgressive = true))
+                        exoPlayer.prepare()
+                        exoPlayer.playWhenReady = isActive && isAppForeground && !userPaused
+                        return
+                    }
+                }
+                isBuffering = false
+                errorUrls[activeUrl] = error.localizedMessage ?: "Unable to play this Short"
             }
         }
         exoPlayer.addListener(listener)
@@ -232,9 +260,17 @@ fun ShortsScreen(
 
             LaunchedEffect(currentItem?.url, isActive) {
                 val item = currentItem ?: return@LaunchedEffect
+                currentShortUrl = item.url
+                fallbackTrigger = 0
                 userPaused = false
                 hasFirstFrame = false
                 isBuffering = true
+                errorUrls.remove(item.url)
+
+                if (!isActive) {
+                    exoPlayer.pause()
+                    return@LaunchedEffect
+                }
 
                 val details = detailsCache[item.url] ?: runCatching {
                     onResolveDetails(item.url)
@@ -244,8 +280,8 @@ fun ShortsScreen(
                     errorUrls[item.url] = err.localizedMessage ?: "Failed to load Short"
                 }.getOrNull()
 
-                if (details != null && isActive) {
-                    val mediaItem = buildShortMediaItem(details)
+                if (details != null && isActive && currentShortUrl == item.url) {
+                    val mediaItem = buildShortMediaItem(details, forceProgressive = false)
                     exoPlayer.setMediaItem(mediaItem)
                     exoPlayer.prepare()
                     exoPlayer.playWhenReady = isAppForeground && !userPaused
@@ -253,7 +289,6 @@ fun ShortsScreen(
                     isBuffering = false
                 }
 
-                // Warm the next Short stream details cleanly in the background.
                 val nextItem = state.items.getOrNull(pagerState.currentPage + 1)
                 if (nextItem != null && nextItem.url !in detailsCache) {
                     runCatching { onResolveDetails(nextItem.url) }.onSuccess {
@@ -280,6 +315,7 @@ fun ShortsScreen(
                     item = shortItem,
                     details = details,
                     exoPlayer = if (isCurrentPage) exoPlayer else null,
+                    hazeState = hazeState,
                     isCurrentPage = isCurrentPage,
                     hasFirstFrame = isCurrentPage && hasFirstFrame,
                     isBuffering = isCurrentPage && isBuffering,
@@ -299,12 +335,19 @@ fun ShortsScreen(
                         }
                     },
                     onToggleMute = { isMuted = !isMuted },
+                    onSaveToPlaylist = { onSaveToPlaylist(shortItem, details) },
                     onDownload = {
                         val d = details ?: return@ShortVideoPage
-                        val q = pickShortVideoQuality(d.videoStreams)
+                        val q = pickShortVideoQuality(d.videoStreams, forceProgressive = false)
                         onDownload(d, q, d.audioStreams.firstOrNull())
                     },
                     onOpenFullPlayer = { onOpenInFullPlayer(shortItem.url) },
+                    onRetry = {
+                        detailsCache.remove(shortItem.url)
+                        errorUrls.remove(shortItem.url)
+                        fallbackTrigger = 0
+                        onRefresh()
+                    },
                     onChannelClick = { if (channelUrl.isNotBlank()) onChannelClick(channelUrl) },
                     onToggleSubscribe = {
                         if (channelUrl.isNotBlank()) {
@@ -328,6 +371,7 @@ private fun ShortVideoPage(
     item: VideoItem,
     details: VideoDetails?,
     exoPlayer: ExoPlayer?,
+    hazeState: HazeState,
     isCurrentPage: Boolean,
     hasFirstFrame: Boolean,
     isBuffering: Boolean,
@@ -342,23 +386,21 @@ private fun ShortVideoPage(
     bottomContentPadding: Dp,
     onTogglePlayPause: () -> Unit,
     onToggleMute: () -> Unit,
+    onSaveToPlaylist: () -> Unit,
     onDownload: () -> Unit,
     onOpenFullPlayer: () -> Unit,
+    onRetry: () -> Unit,
     onChannelClick: () -> Unit,
     onToggleSubscribe: () -> Unit
 ) {
-    val pageHazeState = rememberHazeState()
-
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
     ) {
-        // Video + thumbnail surface captured by Shorts action circle refraction buttons.
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .hazeSource(pageHazeState)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -366,10 +408,10 @@ private fun ShortVideoPage(
                 )
         ) {
             if (isCurrentPage && exoPlayer != null) {
+                // Uses XML TextureView layout so video renders reliably inside Compose Pager + Haze.
                 AndroidView(
                     factory = { ctx ->
-                        PlayerView(ctx).apply {
-                            useController = false
+                        (LayoutInflater.from(ctx).inflate(R.layout.shorts_player_view, null, false) as PlayerView).apply {
                             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                             setKeepContentOnPlayerReset(false)
                         }
@@ -392,11 +434,10 @@ private fun ShortVideoPage(
                 )
             }
 
-            // Bottom contrast gradient scrim for crisp readable channel title & metadata.
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(240.dp)
+                    .height(250.dp)
                     .align(Alignment.BottomCenter)
                     .background(
                         Brush.verticalGradient(
@@ -438,21 +479,32 @@ private fun ShortVideoPage(
             }
         }
 
-        if (errorMessage != null && details == null) {
+        if (errorMessage != null) {
             FrostedGlassCard(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .padding(horizontal = 24.dp)
             ) {
-                Text(
-                    text = errorMessage,
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(16.dp)
-                )
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = errorMessage,
+                        style = MaterialTheme.typography.bodyMedium,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    MonochromeGlassPill(
+                        label = "Retry",
+                        icon = Icons.Rounded.Refresh,
+                        selected = true,
+                        onClick = onRetry
+                    )
+                }
             }
         }
 
-        // Bottom info + clear glass action circles positioned cleanly above bottom nav bar.
         Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -545,7 +597,7 @@ private fun ShortVideoPage(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 ClearGlassCircleButton(
-                    hazeState = pageHazeState,
+                    hazeState = hazeState,
                     onClick = onToggleMute
                 ) {
                     Icon(
@@ -557,7 +609,19 @@ private fun ShortVideoPage(
                 }
 
                 ClearGlassCircleButton(
-                    hazeState = pageHazeState,
+                    hazeState = hazeState,
+                    onClick = onSaveToPlaylist
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlaylistAdd,
+                        contentDescription = "Save to Playlist",
+                        tint = Color.White,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+
+                ClearGlassCircleButton(
+                    hazeState = hazeState,
                     onClick = onDownload
                 ) {
                     Icon(
@@ -569,7 +633,7 @@ private fun ShortVideoPage(
                 }
 
                 ClearGlassCircleButton(
-                    hazeState = pageHazeState,
+                    hazeState = hazeState,
                     onClick = onOpenFullPlayer
                 ) {
                     Icon(
@@ -584,15 +648,25 @@ private fun ShortVideoPage(
     }
 }
 
-private fun pickShortVideoQuality(options: List<VideoStreamOption>): VideoStreamOption? {
+private fun pickShortVideoQuality(
+    options: List<VideoStreamOption>,
+    forceProgressive: Boolean
+): VideoStreamOption? {
     if (options.isEmpty()) return null
-    return options.firstOrNull { it.height in 480..1080 }
+    if (forceProgressive) {
+        return options.firstOrNull { !it.isVideoOnly } ?: options.last()
+    }
+    return options.firstOrNull { it.height in 480..1080 && !it.isVideoOnly }
+        ?: options.firstOrNull { it.height in 480..1080 }
         ?: options.firstOrNull { it.height <= 1080 }
         ?: options.last()
 }
 
-private fun buildShortMediaItem(details: VideoDetails): MediaItem {
-    val quality = pickShortVideoQuality(details.videoStreams)
+private fun buildShortMediaItem(
+    details: VideoDetails,
+    forceProgressive: Boolean
+): MediaItem {
+    val quality = pickShortVideoQuality(details.videoStreams, forceProgressive)
     val audio = details.audioStreams.firstOrNull()
     val useHls = details.isLive || (quality == null && !details.hlsUrl.isNullOrBlank())
 
