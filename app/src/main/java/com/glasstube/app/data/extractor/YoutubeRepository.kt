@@ -160,74 +160,6 @@ class YoutubeRepository(
         }
     }
 
-    suspend fun fetchShortsFeed(
-        page: Page? = null,
-        subscriptions: List<SubscriptionEntity> = emptyList()
-    ): FeedPage = withContext(Dispatchers.IO) {
-        ensureInitialized()
-        val service = ServiceList.YouTube
-        val channelShorts = mutableListOf<VideoItem>()
-
-        if (page == null && subscriptions.isNotEmpty()) {
-            coroutineScope {
-                val gate = Semaphore(permits = 2)
-                subscriptions.take(3).map { sub ->
-                    async(Dispatchers.IO) {
-                        gate.withPermit {
-                            runCatching {
-                                val ch = ChannelInfo.getInfo(service, sub.channelUrl)
-                                val shortsTab = ch.tabs.orEmpty().firstOrNull { tab ->
-                                    tab.contentFilters.contains(ChannelTabs.SHORTS)
-                                }
-                                if (shortsTab != null) {
-                                    val tabInfo = ChannelTabInfo.getInfo(service, shortsTab)
-                                    mapInfoItems(tabInfo.relatedItems.orEmpty()).videos
-                                        .map { it.copy(isShort = true) }
-                                } else {
-                                    emptyList()
-                                }
-                            }.getOrDefault(emptyList())
-                        }
-                    }
-                }.awaitAll().flatten()
-            }.let { channelShorts += it }
-        }
-
-        val queryHandler = service.searchQHFactory.fromQuery("#shorts", emptyList(), "")
-        val searchPage = if (page == null) {
-            val info = SearchInfo.getInfo(service, queryHandler)
-            mapInfoItems(info.relatedItems).copy(nextPage = info.nextPage)
-        } else {
-            val more = SearchInfo.getMoreItems(service, queryHandler, page)
-            mapInfoItems(more.items).copy(nextPage = more.nextPage)
-        }
-
-        val filteredSearch = searchPage.videos.filter {
-            it.url.isNotBlank() && (it.isShort || it.durationSeconds in 1L..75L)
-        }.ifEmpty {
-            searchPage.videos.filter { it.url.isNotBlank() && !it.isLive }
-        }.ifEmpty {
-            if (page == null) {
-                runCatching {
-                    val altHandler = service.searchQHFactory.fromQuery("youtube shorts viral", emptyList(), "")
-                    mapInfoItems(SearchInfo.getInfo(service, altHandler).relatedItems).videos
-                        .filter { it.url.isNotBlank() && !it.isLive }
-                }.getOrDefault(emptyList())
-            } else emptyList()
-        }
-
-        val combined = (channelShorts + filteredSearch)
-            .filter { it.url.isNotBlank() && !it.isLive }
-            .distinctBy { it.url }
-            .map { it.copy(isShort = true) }
-
-        FeedPage(
-            videos = combined,
-            channels = emptyList(),
-            nextPage = searchPage.nextPage
-        )
-    }
-
     suspend fun search(query: String, page: Page? = null): FeedPage = withContext(Dispatchers.IO) {
         ensureInitialized()
         val service = ServiceList.YouTube
@@ -254,12 +186,16 @@ class YoutubeRepository(
         val isLive = info.streamType == StreamType.LIVE_STREAM ||
             info.streamType == StreamType.AUDIO_LIVE_STREAM
 
+        val progressiveStreams = info.videoStreams.orEmpty()
         val audioOptions = buildAudioOptions(info.audioStreams.orEmpty())
         val combinedVideoOptions = buildVideoOptions(
-            progressive = info.videoStreams.orEmpty(),
+            progressive = progressiveStreams,
             adaptive = info.videoOnlyStreams.orEmpty(),
             preferVideoOnly = audioOptions.size > 1
         )
+        val fallbackProgressiveUrl = progressiveStreams
+            .firstOrNull { it.isUrl && it.content.isNotBlank() }
+            ?.content
         val related = mapInfoItems(info.relatedItems.orEmpty()).videos
 
         VideoDetails(
@@ -277,6 +213,7 @@ class YoutubeRepository(
             durationSeconds = info.duration,
             isLive = isLive,
             hlsUrl = info.hlsUrl?.takeIf { it.isNotBlank() },
+            fallbackProgressiveUrl = fallbackProgressiveUrl,
             videoStreams = combinedVideoOptions,
             audioStreams = audioOptions,
             relatedVideos = related
@@ -292,23 +229,10 @@ class YoutubeRepository(
             tab.contentFilters.contains(ChannelTabs.VIDEOS)
         } ?: tabs.firstOrNull()
 
-        val shortsTab = tabs.firstOrNull { tab ->
-            tab.contentFilters.contains(ChannelTabs.SHORTS)
-        }
-
         val videos = if (videosTab != null) {
             runCatching {
                 val tabInfo = ChannelTabInfo.getInfo(service, videosTab)
                 mapInfoItems(tabInfo.relatedItems.orEmpty()).videos
-            }.getOrDefault(emptyList())
-        } else {
-            emptyList()
-        }
-
-        val shorts = if (shortsTab != null) {
-            runCatching {
-                val tabInfo = ChannelTabInfo.getInfo(service, shortsTab)
-                mapInfoItems(tabInfo.relatedItems.orEmpty()).videos.map { it.copy(isShort = true) }
             }.getOrDefault(emptyList())
         } else {
             emptyList()
@@ -321,8 +245,7 @@ class YoutubeRepository(
             bannerUrl = bestImageUrl(channelInfo.banners),
             subscriberCount = channelInfo.subscriberCount,
             description = channelInfo.description.orEmpty(),
-            videos = videos,
-            shorts = shorts
+            videos = videos
         )
     }
 
@@ -426,21 +349,21 @@ class YoutubeRepository(
             when (item) {
                 is StreamInfoItem -> {
                     val itemUrl = item.url.orEmpty()
-                    val isShort = item.isShortFormContent || itemUrl.contains("/shorts/")
-                    videos += VideoItem(
-                        url = itemUrl,
-                        title = item.name.orEmpty(),
-                        channelName = item.uploaderName.orEmpty(),
-                        channelUrl = item.uploaderUrl.orEmpty(),
-                        thumbnailUrl = bestImageUrl(item.thumbnails),
-                        channelAvatarUrl = bestImageUrl(item.uploaderAvatars),
-                        durationSeconds = item.duration,
-                        viewCount = item.viewCount,
-                        uploadedText = item.textualUploadDate.orEmpty(),
-                        isLive = item.streamType == StreamType.LIVE_STREAM ||
-                            item.streamType == StreamType.AUDIO_LIVE_STREAM,
-                        isShort = isShort
-                    )
+                    if (!item.isShortFormContent && !itemUrl.contains("/shorts/")) {
+                        videos += VideoItem(
+                            url = itemUrl,
+                            title = item.name.orEmpty(),
+                            channelName = item.uploaderName.orEmpty(),
+                            channelUrl = item.uploaderUrl.orEmpty(),
+                            thumbnailUrl = bestImageUrl(item.thumbnails),
+                            channelAvatarUrl = bestImageUrl(item.uploaderAvatars),
+                            durationSeconds = item.duration,
+                            viewCount = item.viewCount,
+                            uploadedText = item.textualUploadDate.orEmpty(),
+                            isLive = item.streamType == StreamType.LIVE_STREAM ||
+                                item.streamType == StreamType.AUDIO_LIVE_STREAM
+                        )
+                    }
                 }
 
                 is ChannelInfoItem -> {

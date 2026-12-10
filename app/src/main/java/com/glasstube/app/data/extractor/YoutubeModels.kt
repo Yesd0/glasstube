@@ -12,8 +12,7 @@ data class VideoItem(
     val durationSeconds: Long,
     val viewCount: Long,
     val uploadedText: String,
-    val isLive: Boolean,
-    val isShort: Boolean = false
+    val isLive: Boolean
 )
 
 data class ChannelSearchItem(
@@ -93,6 +92,7 @@ data class VideoDetails(
     val durationSeconds: Long,
     val isLive: Boolean,
     val hlsUrl: String?,
+    val fallbackProgressiveUrl: String? = null,
     val videoStreams: List<VideoStreamOption>,
     val audioStreams: List<AudioStreamOption>,
     val relatedVideos: List<VideoItem>
@@ -105,8 +105,7 @@ data class ChannelDetails(
     val bannerUrl: String,
     val subscriberCount: Long,
     val description: String,
-    val videos: List<VideoItem>,
-    val shorts: List<VideoItem> = emptyList()
+    val videos: List<VideoItem>
 )
 
 data class FeedPage(

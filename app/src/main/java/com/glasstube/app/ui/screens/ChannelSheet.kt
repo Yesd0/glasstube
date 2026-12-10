@@ -2,7 +2,6 @@ package com.glasstube.app.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,7 +9,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,7 +24,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.LocalFireDepartment
@@ -45,8 +42,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -64,8 +59,7 @@ private enum class ChannelFilterTab(val label: String) {
     RECOMMENDED("Recommended"),
     MOST_VIEWED("Most Viewed"),
     HYPED("Hyped"),
-    ALL("All Videos"),
-    SHORTS("Shorts")
+    ALL("All Videos")
 }
 
 @Composable
@@ -74,7 +68,6 @@ fun ChannelSheet(
     isSubscribed: Boolean,
     onToggleSubscribe: (channelUrl: String, name: String, avatar: String, subs: Long) -> Unit,
     onVideoClick: (String) -> Unit,
-    onShortClick: (VideoItem) -> Unit,
     onSaveToPlaylist: (VideoItem) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
@@ -130,16 +123,14 @@ fun ChannelSheet(
 
                 state.details != null -> {
                     val channel = state.details
-                    val displayedVideos = remember(channel.videos, channel.shorts, activeTab) {
+                    val displayedVideos = remember(channel.videos, activeTab) {
                         when (activeTab) {
                             ChannelFilterTab.RECOMMENDED -> {
-                                // Balance popular and latest videos cleanly
                                 val topPopular = channel.videos.sortedByDescending { it.viewCount }.take(4)
                                 (topPopular + channel.videos).distinctBy { it.url }
                             }
                             ChannelFilterTab.MOST_VIEWED -> channel.videos.sortedByDescending { it.viewCount }
                             ChannelFilterTab.HYPED -> {
-                                // Weight recent uploads with high view momentum at top
                                 channel.videos.withIndex()
                                     .sortedByDescending { (idx, vid) ->
                                         val recencyBoost = (30 - idx).coerceAtLeast(1)
@@ -148,7 +139,6 @@ fun ChannelSheet(
                                     .map { it.value }
                             }
                             ChannelFilterTab.ALL -> channel.videos
-                            ChannelFilterTab.SHORTS -> channel.shorts
                         }
                     }
 
@@ -239,7 +229,7 @@ fun ChannelSheet(
                             }
                         }
 
-                        // Channel Filter Bar: Recommended, Most Viewed, Hyped, All Videos, Shorts
+                        // Channel Filter Bar: Recommended, Most Viewed, Hyped, All Videos
                         item(key = "channel_filter_tabs") {
                             Row(
                                 modifier = Modifier
@@ -249,16 +239,9 @@ fun ChannelSheet(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 ChannelFilterTab.entries.forEach { tab ->
-                                    if (tab == ChannelFilterTab.SHORTS && channel.shorts.isEmpty()) {
-                                        return@forEach
-                                    }
                                     MonochromeGlassPill(
                                         label = tab.label,
-                                        icon = when (tab) {
-                                            ChannelFilterTab.HYPED -> Icons.Rounded.LocalFireDepartment
-                                            ChannelFilterTab.SHORTS -> Icons.Rounded.Bolt
-                                            else -> null
-                                        },
+                                        icon = if (tab == ChannelFilterTab.HYPED) Icons.Rounded.LocalFireDepartment else null,
                                         selected = activeTab == tab,
                                         onClick = { activeTab = tab }
                                     )
@@ -267,82 +250,17 @@ fun ChannelSheet(
                             HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
                         }
 
-                        if (activeTab == ChannelFilterTab.SHORTS) {
-                            items(displayedVideos.chunked(2), key = { pair -> pair.joinToString("_") { it.url } }) { rowItems ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    rowItems.forEach { shortItem ->
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .aspectRatio(9f / 16f)
-                                                .background(MonochromeColors.Graphite)
-                                                .border(0.8.dp, MonochromeColors.SpecularDim)
-                                                .clickable {
-                                                    onClose()
-                                                    onShortClick(shortItem)
-                                                }
-                                        ) {
-                                            AsyncImage(
-                                                model = shortItem.thumbnailUrl,
-                                                contentDescription = shortItem.title,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(86.dp)
-                                                    .align(Alignment.BottomCenter)
-                                                    .background(
-                                                        Brush.verticalGradient(
-                                                            listOf(Color.Transparent, Color(0xD9000000))
-                                                        )
-                                                    )
-                                            )
-                                            Column(
-                                                modifier = Modifier
-                                                    .align(Alignment.BottomStart)
-                                                    .padding(8.dp)
-                                            ) {
-                                                Text(
-                                                    text = shortItem.title,
-                                                    style = MaterialTheme.typography.labelMedium.copy(color = Color.White),
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                val v = Formatters.formatCompactCount(shortItem.viewCount, "views")
-                                                if (v.isNotBlank()) {
-                                                    Text(
-                                                        text = v,
-                                                        style = MaterialTheme.typography.labelSmall.copy(color = Color(0xFFD0D0D8))
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                    if (rowItems.size == 1) {
-                                        Spacer(modifier = Modifier.weight(1f))
-                                    }
-                                }
-                            }
-                        } else {
-                            // Big YouTube-style rectangular thumbnails for all channel videos
-                            items(displayedVideos, key = { "${activeTab.name}_${it.url}" }) { video ->
-                                VideoFeedCard(
-                                    video = video,
-                                    onClick = {
-                                        onClose()
-                                        onVideoClick(video.url)
-                                    },
-                                    onChannelClick = {},
-                                    onSaveToPlaylist = { onSaveToPlaylist(video) }
-                                )
-                            }
+                        // Big YouTube-style rectangular thumbnails for all channel videos
+                        items(displayedVideos, key = { "${activeTab.name}_${it.url}" }) { video ->
+                            VideoFeedCard(
+                                video = video,
+                                onClick = {
+                                    onClose()
+                                    onVideoClick(video.url)
+                                },
+                                onChannelClick = {},
+                                onSaveToPlaylist = { onSaveToPlaylist(video) }
+                            )
                         }
                     }
                 }

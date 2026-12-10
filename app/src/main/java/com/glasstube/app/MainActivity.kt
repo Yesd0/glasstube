@@ -43,7 +43,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
-import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
@@ -85,7 +84,6 @@ import com.glasstube.app.ui.screens.PlaylistDetailSheet
 import com.glasstube.app.ui.screens.SaveToPlaylistDialog
 import com.glasstube.app.ui.screens.SearchScreen
 import com.glasstube.app.ui.screens.SettingsScreen
-import com.glasstube.app.ui.screens.ShortsScreen
 import com.glasstube.app.ui.screens.SubscriptionsScreen
 import com.glasstube.app.ui.theme.AmbientMonochromeBackdrop
 import com.glasstube.app.ui.theme.ClearGlassCircleButton
@@ -202,7 +200,6 @@ private fun GlassTubeRoot(
     val selectedTab by viewModel.selectedTab.collectAsState()
     val appSettings by viewModel.appSettings.collectAsState()
     val homeState by viewModel.homeState.collectAsState()
-    val shortsState by viewModel.shortsState.collectAsState()
     val searchState by viewModel.searchState.collectAsState()
     val accountState by viewModel.accountState.collectAsState()
     val isSettingsOpen by viewModel.isSettingsOpen.collectAsState()
@@ -274,53 +271,8 @@ private fun GlassTubeRoot(
                         onRefresh = viewModel::refreshHome,
                         onLoadMore = viewModel::loadMoreHome,
                         onVideoClick = viewModel::playVideo,
-                        onShortClick = viewModel::openShortFromFeed,
-                        onViewAllShorts = { viewModel.selectTab(AppTab.SHORTS) },
                         onChannelClick = viewModel::openChannel,
                         onSaveToPlaylist = viewModel::openSaveToPlaylist
-                    )
-                }
-
-                AppTab.SHORTS -> {
-                    ShortsScreen(
-                        state = shortsState,
-                        subscriptions = subscriptions,
-                        hazeState = hazeState,
-                        isActive = selectedTab == AppTab.SHORTS &&
-                            !playerState.isExpanded &&
-                            !searchState.isOpen &&
-                            !accountState.isOpen &&
-                            !isSettingsOpen &&
-                            activePlaylist == null &&
-                            !channelState.isOpen,
-                        bottomContentPadding = bottomPad,
-                        onResolveDetails = viewModel::loadShortDetails,
-                        onRefresh = viewModel::refreshShorts,
-                        onLoadMore = viewModel::loadMoreShorts,
-                        onOpenInFullPlayer = viewModel::playVideo,
-                        onSaveToPlaylist = { item, details ->
-                            val resolvedItem = if (details != null) {
-                                VideoItem(
-                                    url = details.url,
-                                    title = details.title,
-                                    channelName = details.channelName,
-                                    channelUrl = details.channelUrl,
-                                    thumbnailUrl = details.thumbnailUrl,
-                                    channelAvatarUrl = details.channelAvatarUrl,
-                                    durationSeconds = details.durationSeconds,
-                                    viewCount = details.viewCount,
-                                    uploadedText = details.uploadDate,
-                                    isLive = details.isLive,
-                                    isShort = true
-                                )
-                            } else item
-                            viewModel.openSaveToPlaylist(resolvedItem)
-                        },
-                        onDownload = { details, quality, audio ->
-                            viewModel.startDownload(details, quality, audio, audioOnly = false)
-                        },
-                        onChannelClick = viewModel::openChannel,
-                        onToggleSubscribe = viewModel::toggleSubscription
                     )
                 }
 
@@ -521,7 +473,6 @@ private fun GlassTubeRoot(
                 isSubscribed = isChannelSubscribed,
                 onToggleSubscribe = viewModel::toggleSubscription,
                 onVideoClick = viewModel::playVideo,
-                onShortClick = viewModel::openShortFromFeed,
                 onSaveToPlaylist = viewModel::openSaveToPlaylist,
                 onClose = viewModel::closeChannel
             )
@@ -560,6 +511,7 @@ private fun GlassTubeRoot(
                     viewModel.openChannel(url)
                 },
                 onPlayRelated = viewModel::playVideo,
+                onRetry = { viewModel.playerManager.retryCurrentVideo(appSettings.defaultQualityLabel) },
                 onSaveRelatedToPlaylist = viewModel::openSaveToPlaylist
             )
         }
@@ -664,13 +616,6 @@ private fun LiquidGlassBottomBar(
             icon = Icons.Rounded.Home,
             selected = selectedTab == AppTab.HOME,
             onClick = { onSelectTab(AppTab.HOME) },
-            modifier = Modifier.weight(1f)
-        )
-        BottomTabItem(
-            tab = AppTab.SHORTS,
-            icon = Icons.Rounded.Bolt,
-            selected = selectedTab == AppTab.SHORTS,
-            onClick = { onSelectTab(AppTab.SHORTS) },
             modifier = Modifier.weight(1f)
         )
         BottomTabItem(

@@ -1,6 +1,7 @@
 package com.glasstube.app.data.extractor
 
 import okhttp3.ConnectionPool
+import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -9,23 +10,83 @@ import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.downloader.Request
 import org.schabi.newpipe.extractor.downloader.Response
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
+import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Shared OkHttpClient and NewPipeExtractor Downloader using HTTP/2 connection pooling
- * so stream extraction, ExoPlayer streaming, and parallel downloads reuse warm sockets.
+ * plus YouTube CDN request adaptation (VisionOS / Web headers, &rn=, POST {0x78, 0}).
  */
 object HttpClientProvider {
+    private val connectionPool = ConnectionPool(12, 5, TimeUnit.MINUTES)
+    private val requestCounter = AtomicLong(0L)
+    private val youtubePostBody = byteArrayOf(0x78, 0).toRequestBody(null)
+
     val sharedClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectionPool(ConnectionPool(12, 5, TimeUnit.MINUTES))
+            .connectionPool(connectionPool)
             .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
             .writeTimeout(25, TimeUnit.SECONDS)
             .followRedirects(true)
             .retryOnConnectionFailure(true)
+            .build()
+    }
+
+    private val youtubeCdnInterceptor = Interceptor { chain ->
+        val orig = chain.request()
+        val origUrl = orig.url
+        val urlStr = origUrl.toString()
+
+        val finalUrl = if (
+            origUrl.encodedPath.startsWith("/videoplayback") &&
+            origUrl.queryParameter("rn") == null
+        ) {
+            origUrl.newBuilder()
+                .addQueryParameter("rn", requestCounter.getAndIncrement().toString())
+                .build()
+        } else {
+            origUrl
+        }
+        val finalUrlStr = finalUrl.toString()
+
+        val targetUa = if (YoutubeParsingHelper.isVisionOsStreamingUrl(finalUrlStr)) {
+            YoutubeParsingHelper.getVisionOsUserAgent(null)
+        } else {
+            OkHttpDownloader.DEFAULT_USER_AGENT
+        }
+
+        val builder = orig.newBuilder()
+            .url(finalUrl)
+            .header("User-Agent", targetUa)
+            .header("TE", "trailers")
+
+        if (YoutubeParsingHelper.isWebStreamingUrl(finalUrlStr)) {
+            builder
+                .header("Origin", "https://www.youtube.com")
+                .header("Referer", "https://www.youtube.com")
+                .header("Sec-Fetch-Dest", "empty")
+                .header("Sec-Fetch-Mode", "cors")
+                .header("Sec-Fetch-Site", "cross-site")
+        }
+
+        if (
+            finalUrl.encodedPath.startsWith("/videoplayback") &&
+            orig.method.equals("GET", ignoreCase = true) &&
+            orig.body == null
+        ) {
+            builder.post(youtubePostBody)
+        }
+
+        chain.proceed(builder.build())
+    }
+
+    val youtubeStreamingClient: OkHttpClient by lazy {
+        sharedClient.newBuilder()
+            .addInterceptor(youtubeCdnInterceptor)
             .build()
     }
 }

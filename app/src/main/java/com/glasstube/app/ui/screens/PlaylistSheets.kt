@@ -367,7 +367,7 @@ fun PlaylistDetailSheet(
                             Text("No videos in this playlist", style = MaterialTheme.typography.titleMedium)
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "Tap the Save to Playlist icon on any video or Short to add it here.",
+                                text = "Tap the Save to Playlist icon on any video to add it here.",
                                 style = MaterialTheme.typography.bodyMedium
                             )
                         }

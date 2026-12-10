@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Tune
@@ -272,6 +273,7 @@ fun ExpandedPlayerScreen(
     onOpenChannel: (String) -> Unit,
     onPlayRelated: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onRetry: () -> Unit = {},
     onSaveRelatedToPlaylist: ((VideoItem) -> Unit)? = null
 ) {
     var showControls by remember { mutableStateOf(true) }
@@ -452,6 +454,34 @@ fun ExpandedPlayerScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         CircularProgressIndicator(color = MonochromeColors.PureLight)
+                    }
+                }
+
+                val stageError = state.errorMessage
+                if (stageError != null && !state.isLoadingStream && !state.isInPipMode) {
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(horizontal = 24.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color(0xDA08080B))
+                            .border(1.dp, MonochromeColors.SpecularMid, RoundedCornerShape(20.dp))
+                            .padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = stageError,
+                            style = MaterialTheme.typography.bodyMedium.copy(color = MonochromeColors.PureLight),
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        MonochromeGlassPill(
+                            label = "Retry",
+                            icon = Icons.Rounded.Refresh,
+                            selected = true,
+                            onClick = onRetry
+                        )
                     }
                 }
 

@@ -219,7 +219,7 @@ fun LibraryScreen(
                     EmptyLibraryCard(
                         icon = Icons.Rounded.History,
                         title = "No watch history yet",
-                        body = "Videos and Shorts you play appear here so you can resume anytime."
+                        body = "Videos you play appear here so you can resume anytime."
                     )
                 }
             }
@@ -310,7 +310,7 @@ fun LibraryScreen(
                     EmptyLibraryCard(
                         icon = Icons.Rounded.Download,
                         title = "No offline downloads",
-                        body = "Open Player Controls on any video or Short and choose Download for offline playback."
+                        body = "Open Player Controls on any video and choose Download for offline playback."
                     )
                 }
             }

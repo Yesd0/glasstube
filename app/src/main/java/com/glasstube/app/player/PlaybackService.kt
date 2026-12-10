@@ -152,7 +152,6 @@ class PlaybackService : MediaSessionService() {
                         session.player.stop()
                         session.player.clearMediaItems()
                         stopForeground(STOP_FOREGROUND_REMOVE)
-                        stopSelf()
                         Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                     }
 
@@ -225,7 +224,7 @@ private class GlowChannelBitmapLoader(
         val loaded = delegate.loadBitmap(uri)
         val transformed = Futures.transform(
             loaded,
-            { bmp -> renderGlowingChannelBitmap(bmp) },
+            { bmp -> runCatching { renderGlowingChannelBitmap(bmp) }.getOrElse { renderGlowingChannelBitmap(null) } },
             MoreExecutors.directExecutor()
         )
         return Futures.catching(

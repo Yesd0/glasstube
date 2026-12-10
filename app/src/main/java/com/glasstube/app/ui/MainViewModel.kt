@@ -34,7 +34,6 @@ import java.util.UUID
 
 enum class AppTab(val label: String) {
     HOME("Home"),
-    SHORTS("Shorts"),
     SUBSCRIPTIONS("Subs"),
     LIBRARY("You")
 }
@@ -60,20 +59,11 @@ val HomeFilterOptions = listOf(
 data class HomeUiState(
     val activeFilterKey: String = "for_you",
     val videos: List<VideoItem> = emptyList(),
-    val homeShorts: List<VideoItem> = emptyList(),
     val channels: List<ChannelSearchItem> = emptyList(),
     val nextPage: Page? = null,
     val isLoading: Boolean = false,
     val isLoadingMore: Boolean = false,
     val isColdStart: Boolean = true,
-    val errorMessage: String? = null
-)
-
-data class ShortsUiState(
-    val items: List<VideoItem> = emptyList(),
-    val nextPage: Page? = null,
-    val isLoading: Boolean = false,
-    val isLoadingMore: Boolean = false,
     val errorMessage: String? = null
 )
 
@@ -111,7 +101,7 @@ data class ChannelUiState(
 )
 
 /**
- * Shared root ViewModel driving Home, Shorts, Search, Subscriptions, You Profile (History/Playlists/Downloads),
+ * Shared root ViewModel driving Home, Search, Subscriptions, You Profile (History/Playlists/Downloads),
  * Settings (App Icon switcher & playback preferences), Local Profiles, and Player controls.
  */
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -131,9 +121,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _homeState = MutableStateFlow(HomeUiState())
     val homeState: StateFlow<HomeUiState> = _homeState.asStateFlow()
-
-    private val _shortsState = MutableStateFlow(ShortsUiState())
-    val shortsState: StateFlow<ShortsUiState> = _shortsState.asStateFlow()
 
     private val _searchState = MutableStateFlow(SearchUiState())
     val searchState: StateFlow<SearchUiState> = _searchState.asStateFlow()
@@ -190,11 +177,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var suggestionsJob: Job? = null
     private var homeLoadJob: Job? = null
-    private var homeShortsJob: Job? = null
     private var lastSeedSignature: String? = null
 
     init {
-        ensureHomeShortsLoaded(force = true)
         viewModelScope.launch {
             database.playlistDao().insertPlaylistIfMissing(
                 PlaylistEntity(
@@ -225,15 +210,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 if (history.isEmpty() && searches.isEmpty() && subs.isEmpty()) {
                     lastSeedSignature = null
-                    _homeState.update { current ->
-                        HomeUiState(
-                            activeFilterKey = "for_you",
-                            videos = emptyList(),
-                            homeShorts = current.homeShorts,
-                            isLoading = false,
-                            isColdStart = true
-                        )
-                    }
+                    _homeState.value = HomeUiState(
+                        activeFilterKey = "for_you",
+                        videos = emptyList(),
+                        isLoading = false,
+                        isColdStart = true
+                    )
                 } else {
                     val signature = buildString {
                         append(history.take(2).joinToString(",") { it.videoUrl })
@@ -252,12 +234,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectTab(tab: AppTab) {
-        if (tab == AppTab.SHORTS) {
-            playerManager.pauseIfPlaying()
-            if (_shortsState.value.items.isEmpty() && !_shortsState.value.isLoading) {
-                refreshShorts()
-            }
-        }
         _selectedTab.value = tab
     }
 
@@ -379,7 +355,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshHome() {
-        ensureHomeShortsLoaded(force = true)
         val key = _homeState.value.activeFilterKey
         if (key == "for_you") {
             viewModelScope.launch {
@@ -387,14 +362,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val searches = database.searchHistoryDao().getRecent()
                 val subs = database.subscriptionDao().getAll()
                 if (history.isEmpty() && searches.isEmpty() && subs.isEmpty()) {
-                    _homeState.update { current ->
-                        HomeUiState(
-                            activeFilterKey = "for_you",
-                            homeShorts = current.homeShorts,
-                            isColdStart = true,
-                            isLoading = false
-                        )
-                    }
+                    _homeState.value = HomeUiState(
+                        activeFilterKey = "for_you",
+                        isColdStart = true,
+                        isLoading = false
+                    )
                 } else {
                     loadRecommendedHome(history, searches, subs)
                 }
@@ -405,36 +377,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun ensureHomeShortsLoaded(force: Boolean = false) {
-        if (!force && (_homeState.value.homeShorts.isNotEmpty() || homeShortsJob?.isActive == true)) {
-            return
-        }
-        homeShortsJob?.cancel()
-        homeShortsJob = viewModelScope.launch {
-            runCatching {
-                val subs = database.subscriptionDao().getAll()
-                repository.fetchShortsFeed(page = null, subscriptions = subs)
-            }.onSuccess { page ->
-                if (page.videos.isNotEmpty()) {
-                    _homeState.update { it.copy(homeShorts = page.videos.take(14)) }
-                }
-            }
-        }
-    }
-
     private fun loadHomeFilterFeed(option: HomeFilterOption) {
-        ensureHomeShortsLoaded()
         homeLoadJob?.cancel()
         homeLoadJob = viewModelScope.launch {
-            _homeState.update { current ->
-                HomeUiState(
-                    activeFilterKey = option.key,
-                    homeShorts = current.homeShorts,
-                    isLoading = true,
-                    isColdStart = false,
-                    errorMessage = null
-                )
-            }
+            _homeState.value = HomeUiState(
+                activeFilterKey = option.key,
+                isLoading = true,
+                isColdStart = false,
+                errorMessage = null
+            )
             runCatching {
                 if (option.key == "trending" || option.query == null) {
                     repository.fetchTrending(null)
@@ -442,18 +393,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     repository.search(option.query, null)
                 }
             }.onSuccess { page ->
-                _homeState.update { current ->
-                    HomeUiState(
-                        activeFilterKey = option.key,
-                        videos = page.videos,
-                        homeShorts = current.homeShorts,
-                        channels = page.channels,
-                        nextPage = page.nextPage,
-                        isLoading = false,
-                        isColdStart = false,
-                        errorMessage = null
-                    )
-                }
+                _homeState.value = HomeUiState(
+                    activeFilterKey = option.key,
+                    videos = page.videos,
+                    channels = page.channels,
+                    nextPage = page.nextPage,
+                    isLoading = false,
+                    isColdStart = false,
+                    errorMessage = null
+                )
             }.onFailure { err ->
                 _homeState.update {
                     it.copy(
@@ -500,7 +448,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         searches: List<SearchHistoryEntity>,
         subs: List<SubscriptionEntity>
     ) {
-        ensureHomeShortsLoaded()
         homeLoadJob?.cancel()
         homeLoadJob = viewModelScope.launch {
             _homeState.update {
@@ -514,16 +461,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             runCatching {
                 repository.fetchRecommendedHomeFeed(history, searches, subs)
             }.onSuccess { videos ->
-                _homeState.update { current ->
-                    HomeUiState(
-                        activeFilterKey = "for_you",
-                        videos = videos,
-                        homeShorts = current.homeShorts,
-                        isLoading = false,
-                        isColdStart = false,
-                        errorMessage = null
-                    )
-                }
+                _homeState.value = HomeUiState(
+                    activeFilterKey = "for_you",
+                    videos = videos,
+                    isLoading = false,
+                    isColdStart = false,
+                    errorMessage = null
+                )
             }.onFailure { err ->
                 _homeState.update {
                     it.copy(
@@ -534,103 +478,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
-    }
-
-    // --- Shorts ---
-    fun openShortFromFeed(short: VideoItem) {
-        playerManager.pauseIfPlaying()
-        _searchState.update { it.copy(isOpen = false) }
-        _channelState.update { it.copy(isOpen = false) }
-        val normalized = if (short.isShort) short else short.copy(isShort = true)
-        val existing = _shortsState.value.items
-        val merged = (listOf(normalized) + existing.filterNot { it.url == normalized.url })
-        _shortsState.update {
-            it.copy(
-                items = merged,
-                isLoading = false,
-                errorMessage = null
-            )
-        }
-        _selectedTab.value = AppTab.SHORTS
-        if (existing.isEmpty()) {
-            viewModelScope.launch {
-                runCatching {
-                    val subs = database.subscriptionDao().getAll()
-                    repository.fetchShortsFeed(page = null, subscriptions = subs)
-                }.onSuccess { page ->
-                    _shortsState.update { current ->
-                        current.copy(
-                            items = (current.items + page.videos).distinctBy { it.url },
-                            nextPage = page.nextPage,
-                            isLoading = false
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    fun refreshShorts() {
-        viewModelScope.launch {
-            _shortsState.update { it.copy(isLoading = true, errorMessage = null) }
-            runCatching {
-                val subs = database.subscriptionDao().getAll()
-                repository.fetchShortsFeed(page = null, subscriptions = subs)
-            }.onSuccess { page ->
-                _shortsState.value = ShortsUiState(
-                    items = page.videos,
-                    nextPage = page.nextPage,
-                    isLoading = false
-                )
-            }.onFailure { err ->
-                _shortsState.update {
-                    it.copy(
-                        isLoading = false,
-                        errorMessage = err.localizedMessage ?: "Unable to load Shorts"
-                    )
-                }
-            }
-        }
-    }
-
-    fun loadMoreShorts() {
-        val state = _shortsState.value
-        val page = state.nextPage ?: return
-        if (state.isLoading || state.isLoadingMore) return
-        viewModelScope.launch {
-            _shortsState.update { it.copy(isLoadingMore = true) }
-            runCatching {
-                repository.fetchShortsFeed(page = page, subscriptions = emptyList())
-            }.onSuccess { more ->
-                _shortsState.update { current ->
-                    current.copy(
-                        items = (current.items + more.videos).distinctBy { it.url },
-                        nextPage = more.nextPage,
-                        isLoadingMore = false
-                    )
-                }
-            }.onFailure {
-                _shortsState.update { it.copy(isLoadingMore = false) }
-            }
-        }
-    }
-
-    suspend fun loadShortDetails(videoUrl: String): VideoDetails {
-        val details = repository.fetchVideoDetails(videoUrl)
-        database.watchHistoryDao().upsert(
-            WatchHistoryEntity(
-                videoUrl = details.url,
-                title = details.title,
-                channelName = details.channelName,
-                channelUrl = details.channelUrl,
-                channelAvatarUrl = details.channelAvatarUrl,
-                thumbnailUrl = details.thumbnailUrl,
-                durationSeconds = details.durationSeconds,
-                positionMs = 0L,
-                watchedAt = System.currentTimeMillis()
-            )
-        )
-        return details
     }
 
     // --- Local Profile Accounts (On-Device Only) ---
