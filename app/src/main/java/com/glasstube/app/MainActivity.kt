@@ -332,8 +332,6 @@ private fun GlassTubeRoot(
                         bottomContentPadding = bottomPad,
                         onRefresh = { viewModel.refreshSubscriptionsFeed() },
                         onVideoClick = viewModel::playVideo,
-                        onShortClick = viewModel::openShortFromFeed,
-                        onViewAllShorts = { viewModel.selectTab(AppTab.SHORTS) },
                         onChannelClick = viewModel::openChannel,
                         onSaveToPlaylist = viewModel::openSaveToPlaylist
                     )
