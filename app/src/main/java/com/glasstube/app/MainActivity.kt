@@ -125,10 +125,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun applyFullscreenState(isFullscreen: Boolean) {
-        requestedOrientation = if (isFullscreen) {
+        val targetOrientation = if (isFullscreen) {
             ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         } else {
-            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+        if (requestedOrientation != targetOrientation) {
+            requestedOrientation = targetOrientation
         }
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         controller.systemBarsBehavior =
@@ -220,8 +223,13 @@ private fun GlassTubeRoot(
     val hazeState = rememberHazeState()
     val view = LocalView.current
 
-    LaunchedEffect(playerState.isFullscreen, view) {
-        onFullscreenChanged(playerState.isFullscreen)
+    LaunchedEffect(playerState.isFullscreen, playerState.hasActiveSession, playerState.isExpanded, view) {
+        val allowFullscreen =
+            playerState.isFullscreen && playerState.hasActiveSession && playerState.isExpanded
+        if (playerState.isFullscreen && !allowFullscreen) {
+            viewModel.playerManager.setFullscreen(false)
+        }
+        onFullscreenChanged(allowFullscreen)
     }
 
     BackHandler(
@@ -266,6 +274,8 @@ private fun GlassTubeRoot(
                         onRefresh = viewModel::refreshHome,
                         onLoadMore = viewModel::loadMoreHome,
                         onVideoClick = viewModel::playVideo,
+                        onShortClick = viewModel::openShortFromFeed,
+                        onViewAllShorts = { viewModel.selectTab(AppTab.SHORTS) },
                         onChannelClick = viewModel::openChannel,
                         onSaveToPlaylist = viewModel::openSaveToPlaylist
                     )
@@ -322,6 +332,8 @@ private fun GlassTubeRoot(
                         bottomContentPadding = bottomPad,
                         onRefresh = { viewModel.refreshSubscriptionsFeed() },
                         onVideoClick = viewModel::playVideo,
+                        onShortClick = viewModel::openShortFromFeed,
+                        onViewAllShorts = { viewModel.selectTab(AppTab.SHORTS) },
                         onChannelClick = viewModel::openChannel,
                         onSaveToPlaylist = viewModel::openSaveToPlaylist
                     )
@@ -435,7 +447,7 @@ private fun GlassTubeRoot(
             )
         }
 
-        // Account Auth & Cloud Sync Sheet
+        // Local Profile Account Sheet
         AnimatedVisibility(
             visible = accountState.isOpen,
             enter = fadeIn(),
@@ -443,13 +455,14 @@ private fun GlassTubeRoot(
         ) {
             AccountSheet(
                 state = accountState,
-                onSignIn = viewModel::signInAccount,
-                onRegister = viewModel::registerAccount,
-                onUpdateProfile = viewModel::updateAccountProfile,
-                onSyncNow = viewModel::syncAccountNow,
-                onSaveConfig = viewModel::saveAccountConfig,
-                onClearToken = viewModel::clearAccountToken,
-                onSignOut = viewModel::signOutAccount,
+                onUpdateProfile = viewModel::updateLocalProfile,
+                onCreateProfile = viewModel::createLocalProfile,
+                onSwitchProfile = viewModel::switchLocalProfile,
+                onDeleteProfile = viewModel::deleteLocalProfile,
+                onOpenSettings = {
+                    viewModel.closeAccountSheet()
+                    viewModel.openSettings()
+                },
                 onClose = viewModel::closeAccountSheet
             )
         }
@@ -510,6 +523,8 @@ private fun GlassTubeRoot(
                 isSubscribed = isChannelSubscribed,
                 onToggleSubscribe = viewModel::toggleSubscription,
                 onVideoClick = viewModel::playVideo,
+                onShortClick = viewModel::openShortFromFeed,
+                onSaveToPlaylist = viewModel::openSaveToPlaylist,
                 onClose = viewModel::closeChannel
             )
         }
@@ -546,7 +561,8 @@ private fun GlassTubeRoot(
                     viewModel.playerManager.setExpanded(false)
                     viewModel.openChannel(url)
                 },
-                onPlayRelated = viewModel::playVideo
+                onPlayRelated = viewModel::playVideo,
+                onSaveRelatedToPlaylist = viewModel::openSaveToPlaylist
             )
         }
 

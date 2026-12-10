@@ -4,9 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.glasstube.app.GlassTubeApplication
-import com.glasstube.app.data.account.AccountConfig
 import com.glasstube.app.data.account.AccountSession
-import com.glasstube.app.data.account.AccountSyncOutcome
 import com.glasstube.app.data.extractor.AudioStreamOption
 import com.glasstube.app.data.extractor.ChannelDetails
 import com.glasstube.app.data.extractor.ChannelSearchItem
@@ -62,6 +60,7 @@ val HomeFilterOptions = listOf(
 data class HomeUiState(
     val activeFilterKey: String = "for_you",
     val videos: List<VideoItem> = emptyList(),
+    val homeShorts: List<VideoItem> = emptyList(),
     val channels: List<ChannelSearchItem> = emptyList(),
     val nextPage: Page? = null,
     val isLoading: Boolean = false,
@@ -94,8 +93,7 @@ data class SearchUiState(
 data class AccountUiState(
     val isOpen: Boolean = false,
     val session: AccountSession = AccountSession(),
-    val config: AccountConfig = AccountConfig(),
-    val isBusy: Boolean = false,
+    val profiles: List<AccountSession> = emptyList(),
     val statusMessage: String? = null
 )
 
@@ -114,7 +112,7 @@ data class ChannelUiState(
 
 /**
  * Shared root ViewModel driving Home, Shorts, Search, Subscriptions, You Profile (History/Playlists/Downloads),
- * Settings (App Icon switcher & playback preferences), Firebase/GitHub Account sync, and Player controls.
+ * Settings (App Icon switcher & playback preferences), Local Profiles, and Player controls.
  */
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -143,7 +141,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _accountState = MutableStateFlow(
         AccountUiState(
             session = accountRepository.getCurrentSession(),
-            config = accountRepository.getConfig()
+            profiles = accountRepository.getAllProfiles()
         )
     )
     val accountState: StateFlow<AccountUiState> = _accountState.asStateFlow()
@@ -192,9 +190,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var suggestionsJob: Job? = null
     private var homeLoadJob: Job? = null
+    private var homeShortsJob: Job? = null
     private var lastSeedSignature: String? = null
 
     init {
+        ensureHomeShortsLoaded(force = true)
         viewModelScope.launch {
             database.playlistDao().insertPlaylistIfMissing(
                 PlaylistEntity(
@@ -225,12 +225,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 if (history.isEmpty() && searches.isEmpty() && subs.isEmpty()) {
                     lastSeedSignature = null
-                    _homeState.value = HomeUiState(
-                        activeFilterKey = "for_you",
-                        videos = emptyList(),
-                        isLoading = false,
-                        isColdStart = true
-                    )
+                    _homeState.update { current ->
+                        HomeUiState(
+                            activeFilterKey = "for_you",
+                            videos = emptyList(),
+                            homeShorts = current.homeShorts,
+                            isLoading = false,
+                            isColdStart = true
+                        )
+                    }
                 } else {
                     val signature = buildString {
                         append(history.take(2).joinToString(",") { it.videoUrl })
@@ -376,6 +379,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshHome() {
+        ensureHomeShortsLoaded(force = true)
         val key = _homeState.value.activeFilterKey
         if (key == "for_you") {
             viewModelScope.launch {
@@ -383,11 +387,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val searches = database.searchHistoryDao().getRecent()
                 val subs = database.subscriptionDao().getAll()
                 if (history.isEmpty() && searches.isEmpty() && subs.isEmpty()) {
-                    _homeState.value = HomeUiState(
-                        activeFilterKey = "for_you",
-                        isColdStart = true,
-                        isLoading = false
-                    )
+                    _homeState.update { current ->
+                        HomeUiState(
+                            activeFilterKey = "for_you",
+                            homeShorts = current.homeShorts,
+                            isColdStart = true,
+                            isLoading = false
+                        )
+                    }
                 } else {
                     loadRecommendedHome(history, searches, subs)
                 }
@@ -398,15 +405,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun ensureHomeShortsLoaded(force: Boolean = false) {
+        if (!force && (_homeState.value.homeShorts.isNotEmpty() || homeShortsJob?.isActive == true)) {
+            return
+        }
+        homeShortsJob?.cancel()
+        homeShortsJob = viewModelScope.launch {
+            runCatching {
+                val subs = database.subscriptionDao().getAll()
+                repository.fetchShortsFeed(page = null, subscriptions = subs)
+            }.onSuccess { page ->
+                if (page.videos.isNotEmpty()) {
+                    _homeState.update { it.copy(homeShorts = page.videos.take(14)) }
+                }
+            }
+        }
+    }
+
     private fun loadHomeFilterFeed(option: HomeFilterOption) {
+        ensureHomeShortsLoaded()
         homeLoadJob?.cancel()
         homeLoadJob = viewModelScope.launch {
-            _homeState.value = HomeUiState(
-                activeFilterKey = option.key,
-                isLoading = true,
-                isColdStart = false,
-                errorMessage = null
-            )
+            _homeState.update { current ->
+                HomeUiState(
+                    activeFilterKey = option.key,
+                    homeShorts = current.homeShorts,
+                    isLoading = true,
+                    isColdStart = false,
+                    errorMessage = null
+                )
+            }
             runCatching {
                 if (option.key == "trending" || option.query == null) {
                     repository.fetchTrending(null)
@@ -414,15 +442,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     repository.search(option.query, null)
                 }
             }.onSuccess { page ->
-                _homeState.value = HomeUiState(
-                    activeFilterKey = option.key,
-                    videos = page.videos,
-                    channels = page.channels,
-                    nextPage = page.nextPage,
-                    isLoading = false,
-                    isColdStart = false,
-                    errorMessage = null
-                )
+                _homeState.update { current ->
+                    HomeUiState(
+                        activeFilterKey = option.key,
+                        videos = page.videos,
+                        homeShorts = current.homeShorts,
+                        channels = page.channels,
+                        nextPage = page.nextPage,
+                        isLoading = false,
+                        isColdStart = false,
+                        errorMessage = null
+                    )
+                }
             }.onFailure { err ->
                 _homeState.update {
                     it.copy(
@@ -469,6 +500,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         searches: List<SearchHistoryEntity>,
         subs: List<SubscriptionEntity>
     ) {
+        ensureHomeShortsLoaded()
         homeLoadJob?.cancel()
         homeLoadJob = viewModelScope.launch {
             _homeState.update {
@@ -482,13 +514,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             runCatching {
                 repository.fetchRecommendedHomeFeed(history, searches, subs)
             }.onSuccess { videos ->
-                _homeState.value = HomeUiState(
-                    activeFilterKey = "for_you",
-                    videos = videos,
-                    isLoading = false,
-                    isColdStart = false,
-                    errorMessage = null
-                )
+                _homeState.update { current ->
+                    HomeUiState(
+                        activeFilterKey = "for_you",
+                        videos = videos,
+                        homeShorts = current.homeShorts,
+                        isLoading = false,
+                        isColdStart = false,
+                        errorMessage = null
+                    )
+                }
             }.onFailure { err ->
                 _homeState.update {
                     it.copy(
@@ -502,6 +537,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // --- Shorts ---
+    fun openShortFromFeed(short: VideoItem) {
+        playerManager.pauseIfPlaying()
+        _searchState.update { it.copy(isOpen = false) }
+        _channelState.update { it.copy(isOpen = false) }
+        val normalized = if (short.isShort) short else short.copy(isShort = true)
+        val existing = _shortsState.value.items
+        val merged = (listOf(normalized) + existing.filterNot { it.url == normalized.url })
+        _shortsState.update {
+            it.copy(
+                items = merged,
+                isLoading = false,
+                errorMessage = null
+            )
+        }
+        _selectedTab.value = AppTab.SHORTS
+        if (existing.isEmpty()) {
+            viewModelScope.launch {
+                runCatching {
+                    val subs = database.subscriptionDao().getAll()
+                    repository.fetchShortsFeed(page = null, subscriptions = subs)
+                }.onSuccess { page ->
+                    _shortsState.update { current ->
+                        current.copy(
+                            items = (current.items + page.videos).distinctBy { it.url },
+                            nextPage = page.nextPage,
+                            isLoading = false
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     fun refreshShorts() {
         viewModelScope.launch {
             _shortsState.update { it.copy(isLoading = true, errorMessage = null) }
@@ -565,13 +633,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return details
     }
 
-    // --- Account & Cloud Sync ---
+    // --- Local Profile Accounts (On-Device Only) ---
     fun openAccountSheet() {
         _accountState.update {
             it.copy(
                 isOpen = true,
                 session = accountRepository.getCurrentSession(),
-                config = accountRepository.getConfig(),
+                profiles = accountRepository.getAllProfiles(),
                 statusMessage = null
             )
         }
@@ -581,168 +649,46 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _accountState.update { it.copy(isOpen = false, statusMessage = null) }
     }
 
-    fun signInAccount(identifier: String, password: String) {
-        viewModelScope.launch {
-            _accountState.update { it.copy(isBusy = true, statusMessage = null) }
-            runCatching {
-                accountRepository.signIn(
-                    identifier = identifier,
-                    password = password,
-                    localSubscriptions = database.subscriptionDao().getAll(),
-                    localHistory = database.watchHistoryDao().getAll(),
-                    localPlaylists = database.playlistDao().getAllPlaylists(),
-                    localPlaylistItems = database.playlistDao().getAllPlaylistItems()
-                )
-            }.onSuccess { outcome ->
-                applyMergedAccountData(outcome)
-            }.onFailure { err ->
-                _accountState.update {
-                    it.copy(
-                        isBusy = false,
-                        statusMessage = err.localizedMessage ?: "Sign in failed"
-                    )
-                }
-            }
-        }
-    }
-
-    fun registerAccount(
-        username: String,
-        email: String,
-        displayName: String,
-        avatarUrl: String,
-        password: String
-    ) {
-        viewModelScope.launch {
-            _accountState.update { it.copy(isBusy = true, statusMessage = null) }
-            runCatching {
-                accountRepository.register(
-                    username = username,
-                    email = email,
-                    displayName = displayName,
-                    avatarUrl = avatarUrl,
-                    password = password,
-                    localSubscriptions = database.subscriptionDao().getAll(),
-                    localHistory = database.watchHistoryDao().getAll(),
-                    localPlaylists = database.playlistDao().getAllPlaylists(),
-                    localPlaylistItems = database.playlistDao().getAllPlaylistItems()
-                )
-            }.onSuccess { outcome ->
-                applyMergedAccountData(outcome)
-            }.onFailure { err ->
-                _accountState.update {
-                    it.copy(
-                        isBusy = false,
-                        statusMessage = err.localizedMessage ?: "Registration failed"
-                    )
-                }
-            }
-        }
-    }
-
-    fun updateAccountProfile(displayName: String, avatarUrl: String) {
-        viewModelScope.launch {
-            _accountState.update { it.copy(isBusy = true, statusMessage = null) }
-            runCatching {
-                accountRepository.syncAccount(
-                    localSubscriptions = database.subscriptionDao().getAll(),
-                    localHistory = database.watchHistoryDao().getAll(),
-                    localPlaylists = database.playlistDao().getAllPlaylists(),
-                    localPlaylistItems = database.playlistDao().getAllPlaylistItems(),
-                    updatedDisplayName = displayName,
-                    updatedAvatarUrl = avatarUrl
-                )
-            }.onSuccess { outcome ->
-                applyMergedAccountData(outcome)
-            }.onFailure { err ->
-                _accountState.update {
-                    it.copy(
-                        isBusy = false,
-                        statusMessage = err.localizedMessage ?: "Profile update failed"
-                    )
-                }
-            }
-        }
-    }
-
-    fun syncAccountNow() {
-        viewModelScope.launch {
-            _accountState.update { it.copy(isBusy = true, statusMessage = null) }
-            runCatching {
-                accountRepository.syncAccount(
-                    localSubscriptions = database.subscriptionDao().getAll(),
-                    localHistory = database.watchHistoryDao().getAll(),
-                    localPlaylists = database.playlistDao().getAllPlaylists(),
-                    localPlaylistItems = database.playlistDao().getAllPlaylistItems()
-                )
-            }.onSuccess { outcome ->
-                applyMergedAccountData(outcome)
-            }.onFailure { err ->
-                _accountState.update {
-                    it.copy(
-                        isBusy = false,
-                        statusMessage = err.localizedMessage ?: "Sync failed"
-                    )
-                }
-            }
-        }
-    }
-
-    fun saveAccountConfig(
-        firebaseProjectId: String,
-        firebaseApiKey: String,
-        websiteUrl: String,
-        githubRepo: String,
-        githubToken: String
-    ) {
-        accountRepository.saveConfig(firebaseProjectId, firebaseApiKey, websiteUrl, githubRepo, githubToken)
+    fun updateLocalProfile(displayName: String, username: String, avatarUrl: String) {
+        val updated = accountRepository.updateActiveProfile(displayName, username, avatarUrl)
         _accountState.update {
             it.copy(
-                config = accountRepository.getConfig(),
-                statusMessage = "Account backend settings saved."
+                session = updated,
+                profiles = accountRepository.getAllProfiles(),
+                statusMessage = "Local profile updated."
             )
         }
     }
 
-    fun clearAccountToken() {
-        accountRepository.clearToken()
+    fun createLocalProfile(displayName: String, username: String, avatarUrl: String) {
+        val created = accountRepository.createLocalProfile(displayName, username, avatarUrl)
         _accountState.update {
             it.copy(
-                config = accountRepository.getConfig(),
-                statusMessage = "GitHub write token removed from this phone."
+                session = created,
+                profiles = accountRepository.getAllProfiles(),
+                statusMessage = "Switched to new local profile ${created.displayName}."
             )
         }
     }
 
-    fun signOutAccount() {
-        accountRepository.signOut()
+    fun switchLocalProfile(profileId: String) {
+        val target = accountRepository.switchProfile(profileId)
         _accountState.update {
             it.copy(
-                session = AccountSession(),
-                statusMessage = "Signed out."
+                session = target,
+                profiles = accountRepository.getAllProfiles(),
+                statusMessage = "Switched to ${target.displayName}."
             )
         }
     }
 
-    private suspend fun applyMergedAccountData(outcome: AccountSyncOutcome) {
-        outcome.mergedSubscriptions.forEach { sub ->
-            database.subscriptionDao().upsert(sub)
-        }
-        outcome.mergedHistory.forEach { item ->
-            database.watchHistoryDao().upsert(item)
-        }
-        outcome.mergedPlaylists.forEach { pl ->
-            database.playlistDao().upsertPlaylist(pl)
-        }
-        outcome.mergedPlaylistItems.forEach { item ->
-            database.playlistDao().upsertItem(item)
-        }
+    fun deleteLocalProfile(profileId: String) {
+        val active = accountRepository.deleteProfile(profileId)
         _accountState.update {
             it.copy(
-                session = outcome.session,
-                config = accountRepository.getConfig(),
-                isBusy = false,
-                statusMessage = outcome.message
+                session = active,
+                profiles = accountRepository.getAllProfiles(),
+                statusMessage = "Profile removed."
             )
         }
     }

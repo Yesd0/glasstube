@@ -161,11 +161,7 @@ fun LibraryScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = if (session.isSignedIn) {
-                                "@${session.username} • Synced Profile"
-                            } else {
-                                "Tap Account to sign in or sync"
-                            },
+                            text = "@${session.username} • Local Profile",
                             style = MaterialTheme.typography.bodyMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -175,9 +171,8 @@ fun LibraryScreen(
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MonochromeGlassPill(
-                        label = if (session.isSignedIn) "Account" else "Sign In",
+                        label = "Account",
                         icon = Icons.Rounded.Person,
-                        selected = !session.isSignedIn,
                         onClick = onOpenAccount
                     )
                     MonochromeGlassPill(

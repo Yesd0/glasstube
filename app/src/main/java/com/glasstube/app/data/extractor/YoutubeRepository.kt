@@ -217,8 +217,9 @@ class YoutubeRepository(
         }
 
         val combined = (channelShorts + filteredSearch)
-            .filter { it.url.isNotBlank() }
+            .filter { it.url.isNotBlank() && !it.isLive }
             .distinctBy { it.url }
+            .map { it.copy(isShort = true) }
 
         FeedPage(
             videos = combined,
@@ -291,9 +292,24 @@ class YoutubeRepository(
             tab.contentFilters.contains(ChannelTabs.VIDEOS)
         } ?: tabs.firstOrNull()
 
+        val shortsTab = tabs.firstOrNull { tab ->
+            tab.contentFilters.contains(ChannelTabs.SHORTS)
+        }
+
         val videos = if (videosTab != null) {
-            val tabInfo = ChannelTabInfo.getInfo(service, videosTab)
-            mapInfoItems(tabInfo.relatedItems.orEmpty()).videos
+            runCatching {
+                val tabInfo = ChannelTabInfo.getInfo(service, videosTab)
+                mapInfoItems(tabInfo.relatedItems.orEmpty()).videos
+            }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+
+        val shorts = if (shortsTab != null) {
+            runCatching {
+                val tabInfo = ChannelTabInfo.getInfo(service, shortsTab)
+                mapInfoItems(tabInfo.relatedItems.orEmpty()).videos.map { it.copy(isShort = true) }
+            }.getOrDefault(emptyList())
         } else {
             emptyList()
         }
@@ -305,7 +321,8 @@ class YoutubeRepository(
             bannerUrl = bestImageUrl(channelInfo.banners),
             subscriberCount = channelInfo.subscriberCount,
             description = channelInfo.description.orEmpty(),
-            videos = videos
+            videos = videos,
+            shorts = shorts
         )
     }
 

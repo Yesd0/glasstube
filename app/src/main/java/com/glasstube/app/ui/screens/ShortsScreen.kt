@@ -1,7 +1,6 @@
 package com.glasstube.app.ui.screens
 
 import android.net.Uri
-import android.os.Bundle
 import android.view.LayoutInflater
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
@@ -50,6 +49,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -64,23 +64,30 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import com.glasstube.app.R
 import com.glasstube.app.data.extractor.AudioStreamOption
+import com.glasstube.app.data.extractor.HttpClientProvider
+import com.glasstube.app.data.extractor.OkHttpDownloader
 import com.glasstube.app.data.extractor.VideoDetails
 import com.glasstube.app.data.extractor.VideoItem
 import com.glasstube.app.data.extractor.VideoStreamOption
 import com.glasstube.app.data.local.SubscriptionEntity
-import com.glasstube.app.player.StreamMediaSourceFactory
 import com.glasstube.app.ui.ShortsUiState
 import com.glasstube.app.ui.theme.ClearGlassCircleButton
 import com.glasstube.app.ui.theme.FrostedGlassCard
@@ -120,16 +127,26 @@ fun ShortsScreen(
     var showTapHud by remember { mutableStateOf(false) }
     var isAppForeground by remember { mutableStateOf(true) }
     var currentShortUrl by remember { mutableStateOf<String?>(null) }
-    var fallbackTrigger by remember { mutableIntStateOf(0) }
+    var fallbackAttempt by remember { mutableIntStateOf(0) }
+
+    val directHttpFactory = remember {
+        OkHttpDataSource.Factory(HttpClientProvider.sharedClient)
+            .setUserAgent(OkHttpDownloader.DEFAULT_USER_AGENT)
+    }
 
     val exoPlayer = remember(context) {
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(6_000, 20_000, 450, 900)
+            .setBufferDurationsMs(4_000, 15_000, 350, 750)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
         ExoPlayer.Builder(context)
-            .setMediaSourceFactory(StreamMediaSourceFactory(context))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(directHttpFactory))
             .setLoadControl(loadControl)
+            .setAudioAttributes(audioAttributes, true)
             .build()
             .apply {
                 repeatMode = Player.REPEAT_MODE_ONE
@@ -157,6 +174,7 @@ fun ShortsScreen(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBuffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) {
+                    isBuffering = false
                     hasFirstFrame = true
                     currentShortUrl?.let { errorUrls.remove(it) }
                 }
@@ -171,18 +189,22 @@ fun ShortsScreen(
             override fun onPlayerError(error: PlaybackException) {
                 val activeUrl = currentShortUrl ?: return
                 val details = detailsCache[activeUrl]
-                if (fallbackTrigger == 0 && details != null) {
-                    val progressive = details.videoStreams.firstOrNull { !it.isVideoOnly }
-                    if (progressive != null) {
-                        fallbackTrigger++
-                        exoPlayer.setMediaItem(buildShortMediaItem(details, forceProgressive = true))
+                if (fallbackAttempt == 0 && details != null) {
+                    val altSource = buildShortMediaSource(
+                        details = details,
+                        dataSourceFactory = directHttpFactory,
+                        forceProgressive = false
+                    )
+                    if (altSource != null) {
+                        fallbackAttempt++
+                        exoPlayer.setMediaSource(altSource)
                         exoPlayer.prepare()
                         exoPlayer.playWhenReady = isActive && isAppForeground && !userPaused
                         return
                     }
                 }
                 isBuffering = false
-                errorUrls[activeUrl] = error.localizedMessage ?: "Unable to play this Short"
+                errorUrls[activeUrl] = error.localizedMessage ?: "Unable to play Short"
             }
         }
         exoPlayer.addListener(listener)
@@ -261,7 +283,7 @@ fun ShortsScreen(
             LaunchedEffect(currentItem?.url, isActive) {
                 val item = currentItem ?: return@LaunchedEffect
                 currentShortUrl = item.url
-                fallbackTrigger = 0
+                fallbackAttempt = 0
                 userPaused = false
                 hasFirstFrame = false
                 isBuffering = true
@@ -281,10 +303,19 @@ fun ShortsScreen(
                 }.getOrNull()
 
                 if (details != null && isActive && currentShortUrl == item.url) {
-                    val mediaItem = buildShortMediaItem(details, forceProgressive = false)
-                    exoPlayer.setMediaItem(mediaItem)
-                    exoPlayer.prepare()
-                    exoPlayer.playWhenReady = isAppForeground && !userPaused
+                    val mediaSource = buildShortMediaSource(
+                        details = details,
+                        dataSourceFactory = directHttpFactory,
+                        forceProgressive = true
+                    )
+                    if (mediaSource != null) {
+                        exoPlayer.setMediaSource(mediaSource)
+                        exoPlayer.prepare()
+                        exoPlayer.playWhenReady = isAppForeground && !userPaused
+                    } else {
+                        isBuffering = false
+                        errorUrls[item.url] = "No compatible stream available for this Short"
+                    }
                 } else {
                     isBuffering = false
                 }
@@ -338,14 +369,14 @@ fun ShortsScreen(
                     onSaveToPlaylist = { onSaveToPlaylist(shortItem, details) },
                     onDownload = {
                         val d = details ?: return@ShortVideoPage
-                        val q = pickShortVideoQuality(d.videoStreams, forceProgressive = false)
+                        val q = pickShortVideoQuality(d.videoStreams, preferProgressive = true)
                         onDownload(d, q, d.audioStreams.firstOrNull())
                     },
                     onOpenFullPlayer = { onOpenInFullPlayer(shortItem.url) },
                     onRetry = {
                         detailsCache.remove(shortItem.url)
                         errorUrls.remove(shortItem.url)
-                        fallbackTrigger = 0
+                        fallbackAttempt = 0
                         onRefresh()
                     },
                     onChannelClick = { if (channelUrl.isNotBlank()) onChannelClick(channelUrl) },
@@ -407,8 +438,19 @@ private fun ShortVideoPage(
                     onClick = onTogglePlayPause
                 )
         ) {
+            // Thumbnail sits BEHIND TextureView so video frames never get hidden once ready.
+            if (item.thumbnailUrl.isNotBlank()) {
+                AsyncImage(
+                    model = item.thumbnailUrl,
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .alpha(if (hasFirstFrame) 0f else 1f)
+                )
+            }
+
             if (isCurrentPage && exoPlayer != null) {
-                // Uses XML TextureView layout so video renders reliably inside Compose Pager + Haze.
                 AndroidView(
                     factory = { ctx ->
                         (LayoutInflater.from(ctx).inflate(R.layout.shorts_player_view, null, false) as PlayerView).apply {
@@ -421,15 +463,6 @@ private fun ShortVideoPage(
                             view.player = exoPlayer
                         }
                     },
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-
-            if (!hasFirstFrame && item.thumbnailUrl.isNotBlank()) {
-                AsyncImage(
-                    model = item.thumbnailUrl,
-                    contentDescription = item.title,
-                    contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -650,45 +683,43 @@ private fun ShortVideoPage(
 
 private fun pickShortVideoQuality(
     options: List<VideoStreamOption>,
-    forceProgressive: Boolean
+    preferProgressive: Boolean
 ): VideoStreamOption? {
     if (options.isEmpty()) return null
-    if (forceProgressive) {
-        return options.firstOrNull { !it.isVideoOnly } ?: options.last()
+    if (preferProgressive) {
+        options.firstOrNull { !it.isVideoOnly && it.height in 480..1080 }?.let { return it }
+        options.firstOrNull { !it.isVideoOnly }?.let { return it }
     }
-    return options.firstOrNull { it.height in 480..1080 && !it.isVideoOnly }
-        ?: options.firstOrNull { it.height in 480..1080 }
+    return options.firstOrNull { it.height in 480..1080 }
         ?: options.firstOrNull { it.height <= 1080 }
         ?: options.last()
 }
 
-private fun buildShortMediaItem(
+@OptIn(UnstableApi::class)
+private fun buildShortMediaSource(
     details: VideoDetails,
+    dataSourceFactory: OkHttpDataSource.Factory,
     forceProgressive: Boolean
-): MediaItem {
-    val quality = pickShortVideoQuality(details.videoStreams, forceProgressive)
+): MediaSource? {
+    val quality = pickShortVideoQuality(details.videoStreams, preferProgressive = forceProgressive)
     val audio = details.audioStreams.firstOrNull()
-    val useHls = details.isLive || (quality == null && !details.hlsUrl.isNullOrBlank())
+    val videoUrl = quality?.url?.takeIf { it.isNotBlank() }
 
-    val extras = Bundle().apply {
-        putBoolean(StreamMediaSourceFactory.EXTRA_IS_LOCAL, false)
-        putBoolean(StreamMediaSourceFactory.EXTRA_IS_HLS, useHls)
-        putBoolean(StreamMediaSourceFactory.EXTRA_AUDIO_ONLY, false)
-        putString(StreamMediaSourceFactory.EXTRA_VIDEO_URL, if (useHls) details.hlsUrl else quality?.url)
-        putString(
-            StreamMediaSourceFactory.EXTRA_AUDIO_URL,
-            if (quality?.isVideoOnly == true) audio?.url else null
-        )
+    if (videoUrl != null && !quality.isVideoOnly) {
+        return ProgressiveMediaSource.Factory(dataSourceFactory)
+            .createMediaSource(MediaItem.fromUri(Uri.parse(videoUrl)))
     }
 
-    val primaryUri = when {
-        useHls -> details.hlsUrl.orEmpty()
-        else -> quality?.url ?: audio?.url.orEmpty()
+    if (videoUrl != null && quality.isVideoOnly && audio != null && audio.url.isNotBlank()) {
+        val vSrc = ProgressiveMediaSource.Factory(dataSourceFactory)
+            .createMediaSource(MediaItem.fromUri(Uri.parse(videoUrl)))
+        val aSrc = ProgressiveMediaSource.Factory(dataSourceFactory)
+            .createMediaSource(MediaItem.fromUri(Uri.parse(audio.url)))
+        return MergingMediaSource(true, vSrc, aSrc)
     }
 
-    return MediaItem.Builder()
-        .setMediaId(details.url)
-        .setUri(primaryUri.ifBlank { details.url }.let(Uri::parse))
-        .setRequestMetadata(MediaItem.RequestMetadata.Builder().setExtras(extras).build())
-        .build()
+    val fallbackUrl = videoUrl ?: details.hlsUrl ?: audio?.url
+    return fallbackUrl?.takeIf { it.isNotBlank() }?.let { u ->
+        DefaultMediaSourceFactory(dataSourceFactory).createMediaSource(MediaItem.fromUri(Uri.parse(u)))
+    }
 }

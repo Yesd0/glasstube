@@ -224,12 +224,12 @@ class PlayerManager(
             putString(StreamMediaSourceFactory.EXTRA_AUDIO_URL, audioUri)
         }
 
-        val notificationArt = download.channelAvatarUrl.ifBlank { download.thumbnailUrl }
+        val notificationArt = download.channelAvatarUrl.ifBlank { DEFAULT_CHANNEL_ART_URI }
         val metadata = MediaMetadata.Builder()
             .setTitle(download.title)
             .setArtist(download.channelName)
             .setSubtitle(download.channelName)
-            .setArtworkUri(notificationArt.takeIf { it.isNotBlank() }?.let(Uri::parse))
+            .setArtworkUri(Uri.parse(notificationArt))
             .build()
 
         val primaryUri = videoUri ?: audioUri.orEmpty()
@@ -395,12 +395,12 @@ class PlayerManager(
             putString(StreamMediaSourceFactory.EXTRA_AUDIO_URL, audioUrl)
         }
 
-        val notificationArt = details.channelAvatarUrl.ifBlank { details.thumbnailUrl }
+        val notificationArt = details.channelAvatarUrl.ifBlank { DEFAULT_CHANNEL_ART_URI }
         val metadata = MediaMetadata.Builder()
             .setTitle(details.title)
             .setArtist(details.channelName)
             .setSubtitle(details.channelName)
-            .setArtworkUri(notificationArt.takeIf { it.isNotBlank() }?.let(Uri::parse))
+            .setArtworkUri(Uri.parse(notificationArt))
             .build()
 
         return MediaItem.Builder()
@@ -479,5 +479,9 @@ class PlayerManager(
         _controllerFlow.value?.removeListener(playerListener)
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
+    }
+
+    companion object {
+        const val DEFAULT_CHANNEL_ART_URI = "glasstube://channel-emblem"
     }
 }

@@ -105,7 +105,8 @@ data class ChannelDetails(
     val bannerUrl: String,
     val subscriberCount: Long,
     val description: String,
-    val videos: List<VideoItem>
+    val videos: List<VideoItem>,
+    val shorts: List<VideoItem> = emptyList()
 )
 
 data class FeedPage(

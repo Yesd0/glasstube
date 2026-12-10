@@ -1,8 +1,5 @@
 package com.glasstube.app.ui.screens
 
-import android.app.Activity
-import android.content.Context
-import android.media.AudioManager
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -12,6 +9,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,7 +35,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
@@ -54,9 +51,9 @@ import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Videocam
-import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -82,7 +79,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -95,9 +91,10 @@ import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import com.glasstube.app.data.extractor.AudioStreamOption
 import com.glasstube.app.data.extractor.VideoDetails
+import com.glasstube.app.data.extractor.VideoItem
 import com.glasstube.app.data.extractor.VideoStreamOption
 import com.glasstube.app.player.PlayerUiState
-import com.glasstube.app.ui.components.CompactVideoRow
+import com.glasstube.app.ui.components.VideoFeedCard
 import com.glasstube.app.ui.theme.AmbientMonochromeBackdrop
 import com.glasstube.app.ui.theme.FrostedGlassCard
 import com.glasstube.app.ui.theme.MonochromeColors
@@ -113,9 +110,14 @@ import kotlin.math.roundToInt
 private enum class StageDragMode {
     NONE,
     HORIZONTAL_SEEK,
-    LEFT_BRIGHTNESS,
-    RIGHT_VOLUME,
     CENTER_VERTICAL
+}
+
+private enum class PlayerMenuCategory(val label: String) {
+    SPEED("Speed"),
+    QUALITY("Quality"),
+    AUDIO("Audio"),
+    TOOLS("Tools")
 }
 
 @Composable
@@ -269,26 +271,20 @@ fun ExpandedPlayerScreen(
     onToggleSubscribe: (String, String, String, Long) -> Unit,
     onOpenChannel: (String) -> Unit,
     onPlayRelated: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSaveRelatedToPlaylist: ((VideoItem) -> Unit)? = null
 ) {
-    val context = LocalContext.current
-    val activity = context as? Activity
-    val audioManager = remember(context) {
-        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-    }
-
     var showControls by remember { mutableStateOf(true) }
     var showUnifiedMenu by remember { mutableStateOf(false) }
     var expandDescription by remember { mutableStateOf(false) }
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubPositionFraction by remember { mutableFloatStateOf(0f) }
 
-    // Touch gesture HUD feedback states
+    // Touch gesture HUD feedback states (no brightness or volume swipe gestures)
     var seekPreviewMs by remember { mutableStateOf<Long?>(null) }
     var doubleTapFeedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     var isHold2xActive by remember { mutableStateOf(false) }
     var speedBeforeHold by remember { mutableFloatStateOf(1.0f) }
-    var verticalOverlayLabel by remember { mutableStateOf<Pair<ImageVector, String>?>(null) }
 
     LaunchedEffect(showControls, state.isPlaying, isScrubbing, showUnifiedMenu) {
         if (showControls && state.isPlaying && !isScrubbing && !showUnifiedMenu) {
@@ -378,79 +374,27 @@ fun ExpandedPlayerScreen(
                         var totalDx = 0f
                         var totalDy = 0f
                         var startPosMs = 0L
-                        var brightnessLevel = 0.5f
-                        var volumeFloat = 0f
 
                         detectDragGestures(
-                            onDragStart = { startOffset ->
-                                mode = StageDragMode.NONE
+                            onDragStart = { _ ->
+                                mode = StageDragMode.CENTER_VERTICAL
                                 totalDx = 0f
                                 totalDy = 0f
                                 startPosMs = state.positionMs
-
-                                val w = size.width.toFloat().coerceAtLeast(1f)
-                                val xFrac = startOffset.x / w
-                                val currentWinBright = activity?.window?.attributes?.screenBrightness
-                                    ?.takeIf { it in 0.0f..1.0f } ?: 0.5f
-                                brightnessLevel = currentWinBright
-
-                                val maxVol = audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                                    ?.coerceAtLeast(1) ?: 15
-                                val curVol = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 7
-                                volumeFloat = curVol.toFloat() / maxVol.toFloat()
-
-                                // Pre-tag region when vertical gesture begins
-                                mode = when {
-                                    xFrac < 0.35f -> StageDragMode.LEFT_BRIGHTNESS
-                                    xFrac > 0.65f -> StageDragMode.RIGHT_VOLUME
-                                    else -> StageDragMode.CENTER_VERTICAL
-                                }
                             },
                             onDrag = { change, dragAmount ->
                                 change.consume()
                                 totalDx += dragAmount.x
                                 totalDy += dragAmount.y
                                 val w = size.width.toFloat().coerceAtLeast(1f)
-                                val h = size.height.toFloat().coerceAtLeast(1f)
 
                                 if (abs(totalDx) > abs(totalDy) * 1.35f && abs(totalDx) > 20f) {
                                     mode = StageDragMode.HORIZONTAL_SEEK
                                 }
 
-                                when (mode) {
-                                    StageDragMode.HORIZONTAL_SEEK -> {
-                                        if (state.durationMs > 0L) {
-                                            val deltaMs = ((totalDx / w) * 90_000f).toLong()
-                                            seekPreviewMs = (startPosMs + deltaMs).coerceIn(0L, state.durationMs)
-                                        }
-                                    }
-
-                                    StageDragMode.LEFT_BRIGHTNESS -> {
-                                        brightnessLevel = (brightnessLevel - dragAmount.y / (h * 0.9f))
-                                            .coerceIn(0.02f, 1.0f)
-                                        activity?.window?.let { win ->
-                                            val attrs = win.attributes
-                                            attrs.screenBrightness = brightnessLevel
-                                            win.attributes = attrs
-                                        }
-                                        val pct = (brightnessLevel * 100).roundToInt()
-                                        verticalOverlayLabel = Icons.Rounded.BrightnessHigh to "Brightness $pct%"
-                                    }
-
-                                    StageDragMode.RIGHT_VOLUME -> {
-                                        volumeFloat = (volumeFloat - dragAmount.y / (h * 0.9f))
-                                            .coerceIn(0f, 1f)
-                                        audioManager?.let { am ->
-                                            val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                                            val targetVol = (volumeFloat * maxVol).roundToInt()
-                                                .coerceIn(0, maxVol)
-                                            am.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
-                                        }
-                                        val pct = (volumeFloat * 100).roundToInt()
-                                        verticalOverlayLabel = Icons.Rounded.VolumeUp to "Volume $pct%"
-                                    }
-
-                                    else -> Unit
+                                if (mode == StageDragMode.HORIZONTAL_SEEK && state.durationMs > 0L) {
+                                    val deltaMs = ((totalDx / w) * 90_000f).toLong()
+                                    seekPreviewMs = (startPosMs + deltaMs).coerceIn(0L, state.durationMs)
                                 }
                             },
                             onDragEnd = {
@@ -468,12 +412,10 @@ fun ExpandedPlayerScreen(
                                     else -> Unit
                                 }
                                 seekPreviewMs = null
-                                verticalOverlayLabel = null
                                 mode = StageDragMode.NONE
                             },
                             onDragCancel = {
                                 seekPreviewMs = null
-                                verticalOverlayLabel = null
                                 mode = StageDragMode.NONE
                             }
                         )
@@ -513,7 +455,7 @@ fun ExpandedPlayerScreen(
                     }
                 }
 
-                // Gesture overlays: Hold 2x, Double-Tap Seek, Scrub Time, Brightness / Volume
+                // Gesture overlays: Hold 2x, Double-Tap Seek, Scrub Time
                 if (isHold2xActive) {
                     GesturePillOverlay(
                         icon = Icons.Rounded.FastForward,
@@ -539,14 +481,6 @@ fun ExpandedPlayerScreen(
                         modifier = Modifier
                             .align(if (forward) Alignment.CenterEnd else Alignment.CenterStart)
                             .padding(horizontal = 24.dp)
-                    )
-                }
-
-                verticalOverlayLabel?.let { (icon, label) ->
-                    GesturePillOverlay(
-                        icon = icon,
-                        text = label,
-                        modifier = Modifier.align(Alignment.Center)
                     )
                 }
 
@@ -631,7 +565,8 @@ fun ExpandedPlayerScreen(
                             onOpenUnifiedMenu = { showUnifiedMenu = true },
                             onToggleSubscribe = onToggleSubscribe,
                             onOpenChannel = onOpenChannel,
-                            onPlayRelated = onPlayRelated
+                            onPlayRelated = onPlayRelated,
+                            onSaveRelatedToPlaylist = onSaveRelatedToPlaylist
                         )
                     }
                 }
@@ -910,7 +845,8 @@ private fun VideoDetailsBody(
     onOpenUnifiedMenu: () -> Unit,
     onToggleSubscribe: (String, String, String, Long) -> Unit,
     onOpenChannel: (String) -> Unit,
-    onPlayRelated: (String) -> Unit
+    onPlayRelated: (String) -> Unit,
+    onSaveRelatedToPlaylist: ((VideoItem) -> Unit)? = null
 ) {
     val activeVideo = state.activeVideo
     val offline = state.offlineDownload
@@ -1064,9 +1000,13 @@ private fun VideoDetailsBody(
                 }
 
                 items(activeVideo.relatedVideos, key = { it.url }) { related ->
-                    CompactVideoRow(
+                    VideoFeedCard(
                         video = related,
-                        onClick = { onPlayRelated(related.url) }
+                        onClick = { onPlayRelated(related.url) },
+                        onChannelClick = { onOpenChannel(related.channelUrl) },
+                        onSaveToPlaylist = onSaveRelatedToPlaylist?.let { cb ->
+                            { cb(related) }
+                        }
                     )
                 }
             }
@@ -1091,6 +1031,7 @@ private fun UnifiedPlayerMenuDialog(
     val activeVideo = state.activeVideo
     val selectedAudio = state.selectedAudio ?: activeVideo?.audioStreams?.firstOrNull()
     var speedDraft by remember(state.playbackSpeed) { mutableFloatStateOf(state.playbackSpeed) }
+    var selectedCategory by remember { mutableStateOf(PlayerMenuCategory.SPEED) }
 
     Dialog(onDismissRequest = onDismiss) {
         FrostedGlassCard(
@@ -1100,7 +1041,6 @@ private fun UnifiedPlayerMenuDialog(
                 .heightIn(max = 560.dp)
                 .background(Color(0xF00B0B0E), RoundedCornerShape(26.dp))
         ) {
-            // Scrollable menu fixing overflow across all speed, track, quality & download controls
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1126,176 +1066,243 @@ private fun UnifiedPlayerMenuDialog(
                     }
                 }
 
-                // Speed-Up Bar (0.1x to 10.0x)
-                Column(
+                // Category Selector Pills: Speed | Quality | Audio | Tools
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(MonochromeColors.GlassFillLow)
-                        .border(1.dp, MonochromeColors.SpecularMid, RoundedCornerShape(18.dp))
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Playback Speed",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        Text(
-                            text = formatSpeedLabel(speedDraft),
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.Bold,
-                                color = MonochromeColors.PureLight
-                            )
-                        )
-                    }
-
-                    Slider(
-                        value = speedDraft,
-                        onValueChange = { raw ->
-                            val snapped = ((raw * 10f).roundToInt() / 10f).coerceIn(0.1f, 10.0f)
-                            speedDraft = snapped
-                            onSetPlaybackSpeed(snapped)
-                        },
-                        valueRange = 0.1f..10.0f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = MonochromeColors.PureLight,
-                            activeTrackColor = MonochromeColors.PureLight,
-                            inactiveTrackColor = MonochromeColors.GlassFillMid
-                        )
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("0.1x", style = MaterialTheme.typography.labelSmall)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            MonochromeGlassPill(
-                                label = "-0.1",
-                                icon = Icons.Rounded.Remove,
-                                onClick = {
-                                    val next = (speedDraft - 0.1f).coerceIn(0.1f, 10.0f)
-                                    speedDraft = next
-                                    onSetPlaybackSpeed(next)
-                                }
-                            )
-                            MonochromeGlassPill(
-                                label = "1x",
-                                selected = abs(speedDraft - 1.0f) < 0.05f,
-                                onClick = {
-                                    speedDraft = 1.0f
-                                    onSetPlaybackSpeed(1.0f)
-                                }
-                            )
-                            MonochromeGlassPill(
-                                label = "+0.1",
-                                icon = Icons.Rounded.Add,
-                                onClick = {
-                                    val next = (speedDraft + 0.1f).coerceIn(0.1f, 10.0f)
-                                    speedDraft = next
-                                    onSetPlaybackSpeed(next)
-                                }
-                            )
+                    PlayerMenuCategory.entries.forEach { category ->
+                        val icon = when (category) {
+                            PlayerMenuCategory.SPEED -> Icons.Rounded.Speed
+                            PlayerMenuCategory.QUALITY -> Icons.Rounded.Videocam
+                            PlayerMenuCategory.AUDIO -> Icons.Rounded.Headphones
+                            PlayerMenuCategory.TOOLS -> Icons.Rounded.Tune
                         }
-                        Text("10x", style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-
-                // Quick actions: Audio Only, Fullscreen, PiP, Save to Playlist
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    MonochromeGlassPill(
-                        label = if (state.isAudioOnly) "Audio On" else "Audio Only",
-                        icon = if (state.isAudioOnly) Icons.Rounded.Headphones else Icons.Rounded.Videocam,
-                        selected = state.isAudioOnly,
-                        onClick = onToggleAudioOnly
-                    )
-                    MonochromeGlassPill(
-                        label = if (state.isFullscreen) "Exit Full" else "Fullscreen",
-                        icon = if (state.isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                        onClick = onToggleFullscreen
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (!state.isAudioOnly) {
                         MonochromeGlassPill(
-                            label = "PiP",
-                            icon = Icons.Rounded.PictureInPictureAlt,
-                            onClick = onEnterPip
-                        )
-                    }
-                    if (onSaveToPlaylist != null) {
-                        MonochromeGlassPill(
-                            label = "Save to Playlist",
-                            icon = Icons.Rounded.PlaylistAdd,
-                            onClick = onSaveToPlaylist
+                            label = category.label,
+                            icon = icon,
+                            selected = selectedCategory == category,
+                            onClick = { selectedCategory = category }
                         )
                     }
                 }
 
-                if (activeVideo != null && !state.isOffline) {
-                    HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
-                    Text(
-                        text = "Playback Quality",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    activeVideo.videoStreams.forEach { option ->
-                        QualityOptionRow(
-                            title = option.qualityLabel,
-                            subtitle = "${option.formatName} • ${if (option.isVideoOnly) "Adaptive HD" else "Progressive"}",
-                            isSelected = !state.isAudioOnly && option.id == state.selectedQuality?.id,
-                            onClick = { onSelectQuality(option) }
-                        )
-                    }
+                HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
 
-                    if (activeVideo.audioStreams.isNotEmpty()) {
-                        HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
-                        Text(
-                            text = "Audio Track (${activeVideo.audioStreams.size})",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        activeVideo.audioStreams.forEach { track ->
-                            QualityOptionRow(
-                                title = track.shortLabel,
-                                subtitle = track.displayLabel,
-                                isSelected = track.id == state.selectedAudio?.id,
-                                onClick = { onSelectAudioTrack(track) }
+                when (selectedCategory) {
+                    PlayerMenuCategory.SPEED -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(MonochromeColors.GlassFillLow)
+                                .border(1.dp, MonochromeColors.SpecularMid, RoundedCornerShape(18.dp))
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Playback Speed",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    text = formatSpeedLabel(speedDraft),
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        color = MonochromeColors.PureLight
+                                    )
+                                )
+                            }
+
+                            Slider(
+                                value = speedDraft,
+                                onValueChange = { raw ->
+                                    val snapped = ((raw * 10f).roundToInt() / 10f).coerceIn(0.1f, 10.0f)
+                                    speedDraft = snapped
+                                    onSetPlaybackSpeed(snapped)
+                                },
+                                valueRange = 0.1f..10.0f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = MonochromeColors.PureLight,
+                                    activeTrackColor = MonochromeColors.PureLight,
+                                    inactiveTrackColor = MonochromeColors.GlassFillMid
+                                )
                             )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("0.1x", style = MaterialTheme.typography.labelSmall)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    MonochromeGlassPill(
+                                        label = "-0.1",
+                                        icon = Icons.Rounded.Remove,
+                                        onClick = {
+                                            val next = (speedDraft - 0.1f).coerceIn(0.1f, 10.0f)
+                                            speedDraft = next
+                                            onSetPlaybackSpeed(next)
+                                        }
+                                    )
+                                    MonochromeGlassPill(
+                                        label = "1x",
+                                        selected = abs(speedDraft - 1.0f) < 0.05f,
+                                        onClick = {
+                                            speedDraft = 1.0f
+                                            onSetPlaybackSpeed(1.0f)
+                                        }
+                                    )
+                                    MonochromeGlassPill(
+                                        label = "+0.1",
+                                        icon = Icons.Rounded.Add,
+                                        onClick = {
+                                            val next = (speedDraft + 0.1f).coerceIn(0.1f, 10.0f)
+                                            speedDraft = next
+                                            onSetPlaybackSpeed(next)
+                                        }
+                                    )
+                                }
+                                Text("10x", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(0.5f, 1.0f, 1.5f, 2.0f, 3.0f, 5.0f, 10.0f).forEach { preset ->
+                                MonochromeGlassPill(
+                                    label = formatSpeedLabel(preset),
+                                    selected = abs(speedDraft - preset) < 0.05f,
+                                    onClick = {
+                                        speedDraft = preset
+                                        onSetPlaybackSpeed(preset)
+                                    }
+                                )
+                            }
                         }
                     }
 
-                    HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
-                    Text(
-                        text = "Download Offline",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    if (selectedAudio != null) {
-                        QualityOptionRow(
-                            title = "Audio Only (${selectedAudio.shortLabel})",
-                            subtitle = selectedAudio.displayLabel,
-                            isSelected = false,
-                            onClick = { onDownloadAudio(selectedAudio) }
+                    PlayerMenuCategory.QUALITY -> {
+                        Text(
+                            text = "Video Resolution",
+                            style = MaterialTheme.typography.titleMedium
                         )
+                        if (activeVideo == null || state.isOffline || activeVideo.videoStreams.isEmpty()) {
+                            Text(
+                                text = "Quality switching is only available while streaming online.",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        } else {
+                            activeVideo.videoStreams.forEach { option ->
+                                QualityOptionRow(
+                                    title = option.qualityLabel,
+                                    subtitle = "${option.formatName} • ${if (option.isVideoOnly) "Adaptive HD" else "Progressive"}",
+                                    isSelected = !state.isAudioOnly && option.id == state.selectedQuality?.id,
+                                    onClick = { onSelectQuality(option) }
+                                )
+                            }
+                        }
                     }
-                    activeVideo.videoStreams.take(6).forEach { option ->
-                        QualityOptionRow(
-                            title = "Video ${option.qualityLabel}",
-                            subtitle = "${option.formatName} • ${if (option.isVideoOnly) "Video + Audio" else "Single file"}",
-                            isSelected = false,
-                            onClick = { onDownloadVideo(option, selectedAudio) }
+
+                    PlayerMenuCategory.AUDIO -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Audio Mode & Tracks",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            MonochromeGlassPill(
+                                label = if (state.isAudioOnly) "Audio Only On" else "Audio Only",
+                                icon = Icons.Rounded.Headphones,
+                                selected = state.isAudioOnly,
+                                onClick = onToggleAudioOnly
+                            )
+                        }
+                        if (activeVideo == null || state.isOffline || activeVideo.audioStreams.isEmpty()) {
+                            Text(
+                                text = "Audio track selection is unavailable for offline files.",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        } else {
+                            activeVideo.audioStreams.forEach { track ->
+                                QualityOptionRow(
+                                    title = track.shortLabel,
+                                    subtitle = track.displayLabel,
+                                    isSelected = track.id == state.selectedAudio?.id,
+                                    onClick = { onSelectAudioTrack(track) }
+                                )
+                            }
+                        }
+                    }
+
+                    PlayerMenuCategory.TOOLS -> {
+                        Text(
+                            text = "Screen & Library",
+                            style = MaterialTheme.typography.titleMedium
                         )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            MonochromeGlassPill(
+                                label = if (state.isFullscreen) "Exit Fullscreen" else "Fullscreen",
+                                icon = if (state.isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                                onClick = onToggleFullscreen
+                            )
+                            if (!state.isAudioOnly) {
+                                MonochromeGlassPill(
+                                    label = "PiP",
+                                    icon = Icons.Rounded.PictureInPictureAlt,
+                                    onClick = onEnterPip
+                                )
+                            }
+                        }
+                        if (onSaveToPlaylist != null) {
+                            Row(modifier = Modifier.fillMaxWidth()) {
+                                MonochromeGlassPill(
+                                    label = "Save to Playlist",
+                                    icon = Icons.Rounded.PlaylistAdd,
+                                    onClick = onSaveToPlaylist
+                                )
+                            }
+                        }
+
+                        if (activeVideo != null && !state.isOffline) {
+                            HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
+                            Text(
+                                text = "Download Offline",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            if (selectedAudio != null) {
+                                QualityOptionRow(
+                                    title = "Audio Only (${selectedAudio.shortLabel})",
+                                    subtitle = selectedAudio.displayLabel,
+                                    isSelected = false,
+                                    onClick = { onDownloadAudio(selectedAudio) }
+                                )
+                            }
+                            activeVideo.videoStreams.take(6).forEach { option ->
+                                QualityOptionRow(
+                                    title = "Video ${option.qualityLabel}",
+                                    subtitle = "${option.formatName} • ${if (option.isVideoOnly) "Video + Audio" else "Single file"}",
+                                    isSelected = false,
+                                    onClick = { onDownloadVideo(option, selectedAudio) }
+                                )
+                            }
+                        }
                     }
                 }
             }
