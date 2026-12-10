@@ -92,6 +92,7 @@ data class VideoDetails(
     val durationSeconds: Long,
     val isLive: Boolean,
     val hlsUrl: String?,
+    val dashMpdUrl: String? = null,
     val videoStreams: List<VideoStreamOption>,
     val audioStreams: List<AudioStreamOption>,
     val relatedVideos: List<VideoItem>
@@ -104,7 +105,9 @@ data class ChannelDetails(
     val bannerUrl: String,
     val subscriberCount: Long,
     val description: String,
-    val videos: List<VideoItem>
+    val videos: List<VideoItem>,
+    val liveStreams: List<VideoItem> = emptyList(),
+    val pastLiveStreams: List<VideoItem> = emptyList()
 )
 
 data class FeedPage(

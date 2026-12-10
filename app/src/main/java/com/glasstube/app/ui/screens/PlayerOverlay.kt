@@ -1,5 +1,6 @@
 package com.glasstube.app.ui.screens
 
+import android.view.LayoutInflater
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -7,7 +8,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -35,6 +39,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
@@ -55,6 +60,7 @@ import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -70,18 +76,26 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -90,6 +104,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
+import com.glasstube.app.R
 import com.glasstube.app.data.extractor.AudioStreamOption
 import com.glasstube.app.data.extractor.VideoDetails
 import com.glasstube.app.data.extractor.VideoItem
@@ -107,12 +122,6 @@ import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
-
-private enum class StageDragMode {
-    NONE,
-    HORIZONTAL_SEEK,
-    CENTER_VERTICAL
-}
 
 private enum class PlayerMenuCategory(val label: String) {
     SPEED("Speed"),
@@ -310,11 +319,25 @@ fun ExpandedPlayerScreen(
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubPositionFraction by remember { mutableFloatStateOf(0f) }
 
-    // Touch gesture HUD feedback states (no brightness or volume swipe gestures)
-    var seekPreviewMs by remember { mutableStateOf<Long?>(null) }
+    // Touch gesture HUD states (Hold 2x, Double-Tap skip/play, 2-finger screen fit & 10x zoom)
     var doubleTapFeedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     var isHold2xActive by remember { mutableStateOf(false) }
-    var speedBeforeHold by remember { mutableFloatStateOf(1.0f) }
+    var isFillScreenMode by remember { mutableStateOf(false) }
+    var zoomScale by remember { mutableFloatStateOf(1.0f) }
+    var zoomOffset by remember { mutableStateOf(Offset.Zero) }
+    var zoomHudLabel by remember { mutableStateOf<String?>(null) }
+    var stageSize by remember { mutableStateOf(IntSize.Zero) }
+
+    val latestPlaybackSpeed by rememberUpdatedState(state.playbackSpeed)
+    val latestIsFullscreen by rememberUpdatedState(state.isFullscreen)
+    val latestHold2xActive by rememberUpdatedState(isHold2xActive)
+
+    LaunchedEffect(state.activeVideo?.url, state.offlineDownload?.videoUrl) {
+        isFillScreenMode = false
+        zoomScale = 1.0f
+        zoomOffset = Offset.Zero
+        zoomHudLabel = null
+    }
 
     LaunchedEffect(showControls, state.isPlaying, isScrubbing, showUnifiedMenu) {
         if (showControls && state.isPlaying && !isScrubbing && !showUnifiedMenu) {
@@ -327,6 +350,13 @@ fun ExpandedPlayerScreen(
         if (doubleTapFeedback != null) {
             delay(650L)
             doubleTapFeedback = null
+        }
+    }
+
+    LaunchedEffect(zoomHudLabel) {
+        if (zoomHudLabel != null) {
+            delay(1_100L)
+            zoomHudLabel = null
         }
     }
 
@@ -356,8 +386,64 @@ fun ExpandedPlayerScreen(
 
             Box(
                 modifier = stageModifier
+                    .clipToBounds()
                     .background(MonochromeColors.Obsidian)
-                    .pointerInput(state.isInPipMode, skipSeconds, state.playbackSpeed) {
+                    .onSizeChanged { stageSize = it }
+                    .pointerInput(state.isInPipMode) {
+                        if (state.isInPipMode) return@pointerInput
+                        // Reliable Hold-2x: activates after long-press timeout, GUARANTEED revert on finger release.
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val startPos = down.position
+                            var holdActivated = false
+                            val savedSpeed = latestPlaybackSpeed
+                            try {
+                                val touchSlopSq = (viewConfiguration.touchSlop * 2f).let { it * it }
+                                val deadline = System.currentTimeMillis() + viewConfiguration.longPressTimeoutMillis
+                                var cancelled = false
+
+                                while (System.currentTimeMillis() < deadline && !cancelled) {
+                                    val remaining = (deadline - System.currentTimeMillis()).coerceAtLeast(1L)
+                                    val event = withTimeoutOrNull(remaining) {
+                                        awaitPointerEvent(PointerEventPass.Initial)
+                                    } ?: break
+
+                                    val pressedCount = event.changes.count { it.pressed }
+                                    if (pressedCount != 1) {
+                                        cancelled = true
+                                        break
+                                    }
+                                    val pointer = event.changes.first()
+                                    val dx = pointer.position.x - startPos.x
+                                    val dy = pointer.position.y - startPos.y
+                                    if (dx * dx + dy * dy > touchSlopSq) {
+                                        cancelled = true
+                                        break
+                                    }
+                                }
+
+                                if (!cancelled) {
+                                    holdActivated = true
+                                    isHold2xActive = true
+                                    onSetPlaybackSpeed(2.0f)
+
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        if (event.changes.none { it.pressed }) {
+                                            break
+                                        }
+                                        event.changes.forEach { it.consume() }
+                                    }
+                                }
+                            } finally {
+                                if (holdActivated) {
+                                    isHold2xActive = false
+                                    onSetPlaybackSpeed(savedSpeed)
+                                }
+                            }
+                        }
+                    }
+                    .pointerInput(state.isInPipMode, skipSeconds) {
                         if (state.isInPipMode) return@pointerInput
                         detectTapGestures(
                             onTap = { showControls = !showControls },
@@ -375,80 +461,100 @@ fun ExpandedPlayerScreen(
                                     }
                                     else -> onTogglePlayPause()
                                 }
-                            },
-                            onPress = {
-                                val awaiting = tryAwaitRelease()
-                                if (awaiting && isHold2xActive) {
-                                    isHold2xActive = false
-                                    onSetPlaybackSpeed(speedBeforeHold)
-                                } else if (isHold2xActive) {
-                                    isHold2xActive = false
-                                    onSetPlaybackSpeed(speedBeforeHold)
-                                }
-                            },
-                            onLongPress = {
-                                speedBeforeHold = state.playbackSpeed
-                                isHold2xActive = true
-                                onSetPlaybackSpeed(2.0f)
                             }
                         )
                     }
-                    .pointerInput(
-                        state.isInPipMode,
-                        state.isFullscreen,
-                        state.durationMs,
-                        state.positionMs
-                    ) {
+                    .pointerInput(state.isInPipMode) {
                         if (state.isInPipMode) return@pointerInput
-                        var mode = StageDragMode.NONE
-                        var totalDx = 0f
-                        var totalDy = 0f
-                        var startPosMs = 0L
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            var isPinchGesture = false
+                            var pinchFactor = 1f
+                            var enteredFillDuringPinch = false
+                            var totalDx = 0f
+                            var totalDy = 0f
 
-                        detectDragGestures(
-                            onDragStart = { _ ->
-                                mode = StageDragMode.CENTER_VERTICAL
-                                totalDx = 0f
-                                totalDy = 0f
-                                startPosMs = state.positionMs
-                            },
-                            onDrag = { change, dragAmount ->
-                                change.consume()
-                                totalDx += dragAmount.x
-                                totalDy += dragAmount.y
-                                val w = size.width.toFloat().coerceAtLeast(1f)
+                            do {
+                                val event = awaitPointerEvent()
+                                val pressedCount = event.changes.count { it.pressed }
+                                if (pressedCount >= 2) {
+                                    isPinchGesture = true
+                                    val zoomChange = event.calculateZoom()
+                                    val panChange = event.calculatePan()
+                                    pinchFactor *= zoomChange
 
-                                if (abs(totalDx) > abs(totalDy) * 1.35f && abs(totalDx) > 20f) {
-                                    mode = StageDragMode.HORIZONTAL_SEEK
-                                }
+                                    if (!isFillScreenMode && zoomScale <= 1.02f) {
+                                        if (pinchFactor > 1.12f) {
+                                            isFillScreenMode = true
+                                            zoomHudLabel = "Full Screen"
+                                            pinchFactor = 1f
+                                            enteredFillDuringPinch = true
+                                        }
+                                    } else {
+                                        val shouldEnterOrAdjustFreeZoom = zoomScale > 1.02f ||
+                                            (zoomChange > 1.005f && (!enteredFillDuringPinch || pinchFactor > 1.25f))
 
-                                if (mode == StageDragMode.HORIZONTAL_SEEK && state.durationMs > 0L) {
-                                    val deltaMs = ((totalDx / w) * 90_000f).toLong()
-                                    seekPreviewMs = (startPosMs + deltaMs).coerceIn(0L, state.durationMs)
-                                }
-                            },
-                            onDragEnd = {
-                                when (mode) {
-                                    StageDragMode.HORIZONTAL_SEEK -> {
-                                        seekPreviewMs?.let { onSeekTo(it) }
-                                    }
-                                    StageDragMode.CENTER_VERTICAL -> {
-                                        if (totalDy > 140f) {
-                                            if (state.isFullscreen) onToggleFullscreen() else onMinimize()
-                                        } else if (totalDy < -140f && !state.isFullscreen) {
-                                            onToggleFullscreen()
+                                        if (shouldEnterOrAdjustFreeZoom) {
+                                            val nextScale = (zoomScale * zoomChange).coerceIn(1.0f, 10.0f)
+                                            val maxX = ((stageSize.width * (nextScale - 1f)) / 2f).coerceAtLeast(0f)
+                                            val maxY = ((stageSize.height * (nextScale - 1f)) / 2f).coerceAtLeast(0f)
+                                            zoomScale = nextScale
+                                            zoomOffset = if (nextScale <= 1.02f) {
+                                                Offset.Zero
+                                            } else {
+                                                Offset(
+                                                    x = (zoomOffset.x + panChange.x).coerceIn(-maxX, maxX),
+                                                    y = (zoomOffset.y + panChange.y).coerceIn(-maxY, maxY)
+                                                )
+                                            }
+                                            zoomHudLabel = if (nextScale <= 1.02f) {
+                                                "Full Screen"
+                                            } else {
+                                                String.format(Locale.US, "Zoom %.1fx", nextScale)
+                                            }
+                                            pinchFactor = 1f
+                                        } else if (zoomChange < 1f && zoomScale <= 1.02f && pinchFactor < 0.86f) {
+                                            isFillScreenMode = false
+                                            zoomScale = 1.0f
+                                            zoomOffset = Offset.Zero
+                                            zoomHudLabel = "Original Ratio"
+                                            pinchFactor = 1f
                                         }
                                     }
-                                    else -> Unit
+
+                                    event.changes.forEach { it.consume() }
+                                } else if (pressedCount == 1 && !isPinchGesture && !latestHold2xActive) {
+                                    val pan = event.calculatePan()
+                                    if (zoomScale > 1.05f) {
+                                        val maxX = ((stageSize.width * (zoomScale - 1f)) / 2f).coerceAtLeast(0f)
+                                        val maxY = ((stageSize.height * (zoomScale - 1f)) / 2f).coerceAtLeast(0f)
+                                        zoomOffset = Offset(
+                                            x = (zoomOffset.x + pan.x).coerceIn(-maxX, maxX),
+                                            y = (zoomOffset.y + pan.y).coerceIn(-maxY, maxY)
+                                        )
+                                        if (abs(pan.x) > 1f || abs(pan.y) > 1f) {
+                                            event.changes.forEach { it.consume() }
+                                        }
+                                    } else {
+                                        totalDx += pan.x
+                                        totalDy += pan.y
+                                        if (abs(totalDy) > 24f && abs(totalDy) > abs(totalDx) * 1.4f) {
+                                            event.changes.forEach { it.consume() }
+                                        }
+                                    }
                                 }
-                                seekPreviewMs = null
-                                mode = StageDragMode.NONE
-                            },
-                            onDragCancel = {
-                                seekPreviewMs = null
-                                mode = StageDragMode.NONE
+                            } while (event.changes.any { !it.changedToUpIgnoreConsumed() && it.pressed })
+
+                            if (!isPinchGesture && !latestHold2xActive && zoomScale <= 1.05f) {
+                                if (abs(totalDy) > abs(totalDx) * 1.4f) {
+                                    if (totalDy > 140f) {
+                                        if (latestIsFullscreen) onToggleFullscreen() else onMinimize()
+                                    } else if (totalDy < -140f && !latestIsFullscreen) {
+                                        onToggleFullscreen()
+                                    }
+                                }
                             }
-                        )
+                        }
                     }
             ) {
                 if (state.isAudioOnly) {
@@ -460,9 +566,13 @@ fun ExpandedPlayerScreen(
                 } else {
                     AndroidView(
                         factory = { ctx ->
-                            PlayerView(ctx).apply {
+                            (LayoutInflater.from(ctx).inflate(R.layout.player_texture_view, null, false) as PlayerView).apply {
                                 useController = false
-                                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                resizeMode = if (isFillScreenMode) {
+                                    AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                } else {
+                                    AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                }
                                 setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                             }
                         },
@@ -470,9 +580,24 @@ fun ExpandedPlayerScreen(
                             if (view.player !== player) {
                                 view.player = player
                             }
+                            val targetResize = if (isFillScreenMode) {
+                                AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                            } else {
+                                AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            }
+                            if (view.resizeMode != targetResize) {
+                                view.resizeMode = targetResize
+                            }
                             view.keepScreenOn = state.isPlaying
                         },
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = zoomScale
+                                scaleY = zoomScale
+                                translationX = zoomOffset.x
+                                translationY = zoomOffset.y
+                            }
                     )
                 }
 
@@ -513,7 +638,7 @@ fun ExpandedPlayerScreen(
                     }
                 }
 
-                // Gesture overlays: Hold 2x, Double-Tap Seek, Scrub Time
+                // Gesture overlays: Hold 2x, Double-Tap Seek, Zoom Status
                 if (isHold2xActive) {
                     GesturePillOverlay(
                         icon = Icons.Rounded.FastForward,
@@ -524,11 +649,13 @@ fun ExpandedPlayerScreen(
                     )
                 }
 
-                seekPreviewMs?.let { preview ->
+                zoomHudLabel?.let { label ->
                     GesturePillOverlay(
-                        icon = Icons.Rounded.FastForward,
-                        text = "${Formatters.formatMillis(preview)} / ${Formatters.formatMillis(state.durationMs)}",
-                        modifier = Modifier.align(Alignment.Center)
+                        icon = if (zoomScale > 1.02f) Icons.Rounded.ZoomIn else Icons.Rounded.AspectRatio,
+                        text = label,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 14.dp)
                     )
                 }
 
@@ -635,6 +762,19 @@ fun ExpandedPlayerScreen(
     if (showUnifiedMenu) {
         UnifiedPlayerMenuDialog(
             state = state,
+            isFillScreenMode = isFillScreenMode,
+            zoomScale = zoomScale,
+            onToggleScreenMode = {
+                isFillScreenMode = !isFillScreenMode
+                zoomScale = 1.0f
+                zoomOffset = Offset.Zero
+                zoomHudLabel = if (isFillScreenMode) "Full Screen" else "Original Ratio"
+            },
+            onResetZoom = {
+                zoomScale = 1.0f
+                zoomOffset = Offset.Zero
+                zoomHudLabel = if (isFillScreenMode) "Full Screen" else "Original Ratio"
+            },
             onSetPlaybackSpeed = onSetPlaybackSpeed,
             onToggleAudioOnly = onToggleAudioOnly,
             onEnterPip = {
@@ -867,9 +1007,13 @@ private fun PlayerHudOverlay(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val isLive = state.activeVideo?.isLive == true
                 Text(
-                    text = "${Formatters.formatMillis(displayedPosMs)} / ${Formatters.formatMillis(state.durationMs)}",
-                    style = MaterialTheme.typography.labelSmall.copy(color = MonochromeColors.PureLight)
+                    text = if (isLive) "• LIVE" else "${Formatters.formatMillis(displayedPosMs)} / ${Formatters.formatMillis(state.durationMs)}",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        color = MonochromeColors.PureLight,
+                        fontWeight = if (isLive) FontWeight.Bold else FontWeight.Normal
+                    )
                 )
                 IconButton(onClick = onToggleFullscreen) {
                     Icon(
@@ -1075,6 +1219,10 @@ private fun VideoDetailsBody(
 @Composable
 private fun UnifiedPlayerMenuDialog(
     state: PlayerUiState,
+    isFillScreenMode: Boolean,
+    zoomScale: Float,
+    onToggleScreenMode: () -> Unit,
+    onResetZoom: () -> Unit,
     onSetPlaybackSpeed: (Float) -> Unit,
     onToggleAudioOnly: () -> Unit,
     onEnterPip: () -> Unit,
@@ -1312,9 +1460,24 @@ private fun UnifiedPlayerMenuDialog(
                             style = MaterialTheme.typography.titleMedium
                         )
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            MonochromeGlassPill(
+                                label = if (isFillScreenMode) "Original Ratio" else "Fill Screen",
+                                icon = Icons.Rounded.AspectRatio,
+                                selected = isFillScreenMode,
+                                onClick = onToggleScreenMode
+                            )
+                            if (zoomScale > 1.05f) {
+                                MonochromeGlassPill(
+                                    label = String.format(Locale.US, "Reset %.1fx", zoomScale),
+                                    icon = Icons.Rounded.ZoomIn,
+                                    onClick = onResetZoom
+                                )
+                            }
                             MonochromeGlassPill(
                                 label = if (state.isFullscreen) "Exit Fullscreen" else "Fullscreen",
                                 icon = if (state.isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,

@@ -26,7 +26,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -59,7 +61,9 @@ private enum class ChannelFilterTab(val label: String) {
     RECOMMENDED("Recommended"),
     MOST_VIEWED("Most Viewed"),
     HYPED("Hyped"),
-    ALL("All Videos")
+    ALL("All Videos"),
+    LIVE("Live"),
+    PAST_LIVE("Past Live")
 }
 
 @Composable
@@ -123,7 +127,7 @@ fun ChannelSheet(
 
                 state.details != null -> {
                     val channel = state.details
-                    val displayedVideos = remember(channel.videos, activeTab) {
+                    val displayedVideos = remember(channel.videos, channel.liveStreams, channel.pastLiveStreams, activeTab) {
                         when (activeTab) {
                             ChannelFilterTab.RECOMMENDED -> {
                                 val topPopular = channel.videos.sortedByDescending { it.viewCount }.take(4)
@@ -139,6 +143,8 @@ fun ChannelSheet(
                                     .map { it.value }
                             }
                             ChannelFilterTab.ALL -> channel.videos
+                            ChannelFilterTab.LIVE -> channel.liveStreams
+                            ChannelFilterTab.PAST_LIVE -> channel.pastLiveStreams
                         }
                     }
 
@@ -229,7 +235,7 @@ fun ChannelSheet(
                             }
                         }
 
-                        // Channel Filter Bar: Recommended, Most Viewed, Hyped, All Videos
+                        // Channel Filter Bar: Recommended, Most Viewed, Hyped, All Videos, Live, Past Live
                         item(key = "channel_filter_tabs") {
                             Row(
                                 modifier = Modifier
@@ -239,9 +245,22 @@ fun ChannelSheet(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 ChannelFilterTab.entries.forEach { tab ->
+                                    val tabIcon = when (tab) {
+                                        ChannelFilterTab.HYPED -> Icons.Rounded.LocalFireDepartment
+                                        ChannelFilterTab.LIVE -> Icons.Rounded.Sensors
+                                        ChannelFilterTab.PAST_LIVE -> Icons.Rounded.History
+                                        else -> null
+                                    }
+                                    val label = when {
+                                        tab == ChannelFilterTab.LIVE && channel.liveStreams.isNotEmpty() ->
+                                            "Live (${channel.liveStreams.size})"
+                                        tab == ChannelFilterTab.PAST_LIVE && channel.pastLiveStreams.isNotEmpty() ->
+                                            "Past Live (${channel.pastLiveStreams.size})"
+                                        else -> tab.label
+                                    }
                                     MonochromeGlassPill(
-                                        label = tab.label,
-                                        icon = if (tab == ChannelFilterTab.HYPED) Icons.Rounded.LocalFireDepartment else null,
+                                        label = label,
+                                        icon = tabIcon,
                                         selected = activeTab == tab,
                                         onClick = { activeTab = tab }
                                     )
@@ -250,17 +269,35 @@ fun ChannelSheet(
                             HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
                         }
 
-                        // Big YouTube-style rectangular thumbnails for all channel videos
-                        items(displayedVideos, key = { "${activeTab.name}_${it.url}" }) { video ->
-                            VideoFeedCard(
-                                video = video,
-                                onClick = {
-                                    onClose()
-                                    onVideoClick(video.url)
-                                },
-                                onChannelClick = {},
-                                onSaveToPlaylist = { onSaveToPlaylist(video) }
-                            )
+                        if (displayedVideos.isEmpty()) {
+                            item(key = "channel_tab_empty_${activeTab.name}") {
+                                Box(modifier = Modifier.padding(18.dp)) {
+                                    FrostedGlassCard(modifier = Modifier.fillMaxWidth()) {
+                                        Text(
+                                            text = when (activeTab) {
+                                                ChannelFilterTab.LIVE -> "This channel is not live right now. Check Past Live for previous broadcasts."
+                                                ChannelFilterTab.PAST_LIVE -> "No previous live streams found for this channel."
+                                                else -> "No videos available in this section."
+                                            },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            modifier = Modifier.padding(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            // Big YouTube-style rectangular thumbnails for all channel videos & live streams
+                            items(displayedVideos, key = { "${activeTab.name}_${it.url}" }) { video ->
+                                VideoFeedCard(
+                                    video = video,
+                                    onClick = {
+                                        onClose()
+                                        onVideoClick(video.url)
+                                    },
+                                    onChannelClick = {},
+                                    onSaveToPlaylist = { onSaveToPlaylist(video) }
+                                )
+                            }
                         }
                     }
                 }

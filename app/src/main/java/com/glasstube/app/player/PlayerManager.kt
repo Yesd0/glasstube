@@ -89,6 +89,7 @@ class PlayerManager(
     private var streamLoadJob: Job? = null
     private var progressTickerJob: Job? = null
     private var lastPersistedAtMs: Long = 0L
+    private var liveBackupStage: Int = 0
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -109,6 +110,11 @@ class PlayerManager(
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            val state = _uiState.value
+            val details = state.activeVideo
+            if (!state.isOffline && details != null && details.isLive && tryLiveStreamBackup(details, state)) {
+                return
+            }
             _uiState.update {
                 it.copy(
                     isBuffering = false,
@@ -143,6 +149,7 @@ class PlayerManager(
         preferredQualityLabel: String = "Auto"
     ) {
         streamLoadJob?.cancel()
+        liveBackupStage = 0
         _uiState.update {
             it.copy(
                 isLoadingStream = true,
@@ -375,25 +382,72 @@ class PlayerManager(
         _uiState.value = PlayerUiState()
     }
 
+    private fun tryLiveStreamBackup(details: VideoDetails, state: PlayerUiState): Boolean {
+        if (liveBackupStage == 0) {
+            liveBackupStage = 1
+            val dashUrl = details.dashMpdUrl?.takeIf { it.isNotBlank() }
+            if (dashUrl != null) {
+                val item = buildRemoteMediaItem(
+                    details = details,
+                    quality = state.selectedQuality,
+                    audio = state.selectedAudio,
+                    audioOnly = state.isAudioOnly,
+                    forceHlsOverride = false,
+                    forceDashOverride = true
+                )
+                _uiState.update { it.copy(errorMessage = null) }
+                enqueueInController(item, 0L)
+                return true
+            }
+        }
+        if (liveBackupStage <= 1) {
+            liveBackupStage = 2
+            val fallbackQuality = state.selectedQuality ?: details.videoStreams.firstOrNull()
+            val fallbackAudio = state.selectedAudio ?: details.audioStreams.firstOrNull()
+            if (fallbackQuality != null || fallbackAudio != null) {
+                val item = buildRemoteMediaItem(
+                    details = details,
+                    quality = fallbackQuality,
+                    audio = fallbackAudio,
+                    audioOnly = state.isAudioOnly,
+                    forceHlsOverride = false,
+                    forceDashOverride = false
+                )
+                _uiState.update { it.copy(errorMessage = null) }
+                enqueueInController(item, 0L)
+                return true
+            }
+        }
+        return false
+    }
+
     private fun buildRemoteMediaItem(
         details: VideoDetails,
         quality: VideoStreamOption?,
         audio: AudioStreamOption?,
-        audioOnly: Boolean
+        audioOnly: Boolean,
+        forceHlsOverride: Boolean? = null,
+        forceDashOverride: Boolean = false
     ): MediaItem {
-        val isHls = details.isLive && !details.hlsUrl.isNullOrBlank()
-        val videoUrl = if (isHls) details.hlsUrl else quality?.url
-        val audioUrl = if (audioOnly || quality?.isVideoOnly == true) audio?.url else null
+        val isDash = forceDashOverride && !details.dashMpdUrl.isNullOrBlank()
+        val isHls = !isDash && (forceHlsOverride ?: (details.isLive && !details.hlsUrl.isNullOrBlank())) && !details.hlsUrl.isNullOrBlank()
+        val videoUrl = when {
+            isDash -> details.dashMpdUrl
+            isHls -> details.hlsUrl
+            else -> quality?.url
+        }
+        val audioUrl = if (!isDash && !isHls && (audioOnly || quality?.isVideoOnly == true)) audio?.url else null
         val primaryUrl = when {
             audioOnly && !audioUrl.isNullOrBlank() -> audioUrl
             !videoUrl.isNullOrBlank() -> videoUrl
             !audioUrl.isNullOrBlank() -> audioUrl
-            else -> details.hlsUrl.orEmpty()
+            else -> details.hlsUrl ?: details.dashMpdUrl.orEmpty()
         }
 
         val extras = Bundle().apply {
             putBoolean(StreamMediaSourceFactory.EXTRA_IS_LOCAL, false)
             putBoolean(StreamMediaSourceFactory.EXTRA_IS_HLS, isHls)
+            putBoolean(StreamMediaSourceFactory.EXTRA_IS_DASH, isDash)
             putBoolean(StreamMediaSourceFactory.EXTRA_AUDIO_ONLY, audioOnly && !audioUrl.isNullOrBlank())
             putString(StreamMediaSourceFactory.EXTRA_VIDEO_URL, videoUrl)
             putString(StreamMediaSourceFactory.EXTRA_AUDIO_URL, audioUrl)

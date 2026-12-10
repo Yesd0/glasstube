@@ -231,6 +231,59 @@ class YoutubeRepository(
         }
     }
 
+    suspend fun fetchLiveStreamsFeed(
+        page: Page? = null,
+        subscriptions: List<SubscriptionEntity> = emptyList()
+    ): FeedPage = withContext(Dispatchers.IO) {
+        ensureInitialized()
+        val service = ServiceList.YouTube
+        val subscribedLive = mutableListOf<VideoItem>()
+
+        if (page == null && subscriptions.isNotEmpty()) {
+            coroutineScope {
+                val gate = Semaphore(permits = 2)
+                subscriptions.take(4).map { sub ->
+                    async(Dispatchers.IO) {
+                        gate.withPermit {
+                            runCatching {
+                                fetchChannelDetails(sub.channelUrl).liveStreams
+                            }.getOrDefault(emptyList())
+                        }
+                    }
+                }.awaitAll().flatten()
+            }.let { subscribedLive += it }
+        }
+
+        val queryHandler = service.searchQHFactory.fromQuery("live stream", emptyList(), "")
+        val searchPage = if (page == null) {
+            val info = SearchInfo.getInfo(service, queryHandler)
+            mapInfoItems(info.relatedItems).copy(nextPage = info.nextPage)
+        } else {
+            val more = SearchInfo.getMoreItems(service, queryHandler, page)
+            mapInfoItems(more.items).copy(nextPage = more.nextPage)
+        }
+
+        val liveOnly = searchPage.videos.filter { it.isLive }.toMutableList()
+        if (page == null && liveOnly.size < 4) {
+            val extraQueries = listOf("lofi live", "news live tv 24/7")
+            extraQueries.forEach { q ->
+                runCatching {
+                    val h = service.searchQHFactory.fromQuery(q, emptyList(), "")
+                    mapInfoItems(SearchInfo.getInfo(service, h).relatedItems).videos.filter { it.isLive }
+                }.getOrDefault(emptyList()).let { liveOnly += it }
+            }
+        }
+
+        val combined = (subscribedLive + liveOnly).ifEmpty { searchPage.videos }
+            .distinctBy { it.url }
+
+        FeedPage(
+            videos = combined,
+            channels = emptyList(),
+            nextPage = searchPage.nextPage
+        )
+    }
+
     suspend fun search(query: String, page: Page? = null): FeedPage = withContext(Dispatchers.IO) {
         ensureInitialized()
         val service = ServiceList.YouTube
@@ -280,6 +333,7 @@ class YoutubeRepository(
             durationSeconds = info.duration,
             isLive = isLive,
             hlsUrl = info.hlsUrl?.takeIf { it.isNotBlank() },
+            dashMpdUrl = info.dashMpdUrl?.takeIf { it.isNotBlank() },
             videoStreams = combinedVideoOptions,
             audioStreams = audioOptions,
             relatedVideos = related
@@ -295,6 +349,10 @@ class YoutubeRepository(
             tab.contentFilters.contains(ChannelTabs.VIDEOS)
         } ?: tabs.firstOrNull()
 
+        val liveTab = tabs.firstOrNull { tab ->
+            tab.contentFilters.contains(ChannelTabs.LIVESTREAMS)
+        }
+
         val videos = if (videosTab != null) {
             runCatching {
                 val tabInfo = ChannelTabInfo.getInfo(service, videosTab)
@@ -304,6 +362,18 @@ class YoutubeRepository(
             emptyList()
         }
 
+        val liveItems = if (liveTab != null) {
+            runCatching {
+                val tabInfo = ChannelTabInfo.getInfo(service, liveTab)
+                mapInfoItems(tabInfo.relatedItems.orEmpty()).videos
+            }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+
+        val liveNow = liveItems.filter { it.isLive }
+        val pastLive = liveItems.filter { !it.isLive }
+
         ChannelDetails(
             name = channelInfo.name.orEmpty(),
             url = channelInfo.url.ifBlank { channelUrl },
@@ -311,7 +381,9 @@ class YoutubeRepository(
             bannerUrl = bestImageUrl(channelInfo.banners),
             subscriberCount = channelInfo.subscriberCount,
             description = channelInfo.description.orEmpty(),
-            videos = videos
+            videos = videos,
+            liveStreams = liveNow,
+            pastLiveStreams = pastLive
         )
     }
 

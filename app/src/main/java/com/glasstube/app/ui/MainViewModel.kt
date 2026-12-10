@@ -47,6 +47,7 @@ data class HomeFilterOption(
 val HomeFilterOptions = listOf(
     HomeFilterOption("for_you", "For You"),
     HomeFilterOption("trending", "Trending"),
+    HomeFilterOption("live", "Live"),
     HomeFilterOption("music", "Music", "official music live session"),
     HomeFilterOption("gaming", "Gaming", "gaming gameplay showcase"),
     HomeFilterOption("coding", "Coding", "android kotlin programming"),
@@ -387,10 +388,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 errorMessage = null
             )
             runCatching {
-                if (option.key == "trending" || option.query == null) {
-                    repository.fetchTrending(null)
-                } else {
-                    repository.search(option.query, null)
+                when (option.key) {
+                    "live" -> repository.fetchLiveStreamsFeed(
+                        page = null,
+                        subscriptions = database.subscriptionDao().getAll()
+                    )
+                    "trending" -> repository.fetchTrending(null)
+                    else -> {
+                        val query = option.query
+                        if (query == null) repository.fetchTrending(null)
+                        else repository.search(query, null)
+                    }
                 }
             }.onSuccess { page ->
                 _homeState.value = HomeUiState(
@@ -423,10 +431,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _homeState.update { it.copy(isLoadingMore = true) }
             runCatching {
-                if (option.key == "trending" || option.query == null) {
-                    repository.fetchTrending(page)
-                } else {
-                    repository.search(option.query, page)
+                when (option.key) {
+                    "live" -> repository.fetchLiveStreamsFeed(page = page, subscriptions = emptyList())
+                    "trending" -> repository.fetchTrending(page)
+                    else -> {
+                        val query = option.query
+                        if (query == null) repository.fetchTrending(page)
+                        else repository.search(query, page)
+                    }
                 }
             }.onSuccess { more ->
                 _homeState.update { current ->

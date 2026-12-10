@@ -8,6 +8,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -17,6 +18,7 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import com.glasstube.app.data.extractor.HttpClientProvider
 import com.glasstube.app.data.extractor.OkHttpDownloader
+import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper
 
 /**
  * Custom Media3 MediaSource.Factory using OkHttp + 4 MB lookahead Range chunking
@@ -27,6 +29,26 @@ class StreamMediaSourceFactory(context: Context) : MediaSource.Factory {
 
     private val okHttpDataSourceFactory = OkHttpDataSource.Factory(HttpClientProvider.sharedClient)
         .setUserAgent(OkHttpDownloader.DEFAULT_USER_AGENT)
+
+    // Dedicated client used only for HLS/DASH live manifests so normal VOD playback stays untouched.
+    private val liveManifestHttpClient = HttpClientProvider.sharedClient.newBuilder()
+        .addInterceptor { chain ->
+            val orig = chain.request()
+            val urlStr = orig.url.toString()
+            val builder = orig.newBuilder()
+            if (YoutubeParsingHelper.isVisionOsStreamingUrl(urlStr)) {
+                builder.header("User-Agent", YoutubeParsingHelper.getVisionOsUserAgent(null))
+            }
+            if (YoutubeParsingHelper.isWebStreamingUrl(urlStr)) {
+                builder
+                    .header("Origin", "https://www.youtube.com")
+                    .header("Referer", "https://www.youtube.com")
+            }
+            chain.proceed(builder.build())
+        }
+        .build()
+
+    private val liveManifestDataFactory = OkHttpDataSource.Factory(liveManifestHttpClient)
 
     private val chunkedHttpFactory = ChunkedRangeDataSource.Factory(okHttpDataSourceFactory)
     private val localDataSourceFactory = DefaultDataSource.Factory(context.applicationContext)
@@ -60,6 +82,7 @@ class StreamMediaSourceFactory(context: Context) : MediaSource.Factory {
 
         val isLocal = extras.getBoolean(EXTRA_IS_LOCAL, false)
         val isHls = extras.getBoolean(EXTRA_IS_HLS, false)
+        val isDash = extras.getBoolean(EXTRA_IS_DASH, false)
         val audioOnly = extras.getBoolean(EXTRA_AUDIO_ONLY, false)
         val videoUrl = extras.getString(EXTRA_VIDEO_URL)
         val audioUrl = extras.getString(EXTRA_AUDIO_URL)
@@ -73,9 +96,15 @@ class StreamMediaSourceFactory(context: Context) : MediaSource.Factory {
                 .createMediaSource(audioMediaItem)
         }
 
+        if (!isLocal && isDash && !videoUrl.isNullOrBlank()) {
+            val dashMediaItem = mediaItem.buildUpon().setUri(Uri.parse(videoUrl)).build()
+            return DashMediaSource.Factory(liveManifestDataFactory)
+                .createMediaSource(dashMediaItem)
+        }
+
         if (!isLocal && isHls && !videoUrl.isNullOrBlank()) {
             val hlsMediaItem = mediaItem.buildUpon().setUri(Uri.parse(videoUrl)).build()
-            return HlsMediaSource.Factory(okHttpDataSourceFactory)
+            return HlsMediaSource.Factory(liveManifestDataFactory)
                 .createMediaSource(hlsMediaItem)
         }
 
@@ -96,6 +125,7 @@ class StreamMediaSourceFactory(context: Context) : MediaSource.Factory {
         const val EXTRA_VIDEO_URL = "extra_video_url"
         const val EXTRA_AUDIO_URL = "extra_audio_url"
         const val EXTRA_IS_HLS = "extra_is_hls"
+        const val EXTRA_IS_DASH = "extra_is_dash"
         const val EXTRA_AUDIO_ONLY = "extra_audio_only"
         const val EXTRA_IS_LOCAL = "extra_is_local"
     }

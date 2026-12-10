@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -89,9 +90,14 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 HomeFilterOptions.forEach { option ->
+                    val pillIcon = when (option.key) {
+                        "trending" -> Icons.Rounded.Whatshot
+                        "live" -> Icons.Rounded.Sensors
+                        else -> null
+                    }
                     MonochromeGlassPill(
                         label = option.label,
-                        icon = if (option.key == "trending") Icons.Rounded.Whatshot else null,
+                        icon = pillIcon,
                         selected = state.activeFilterKey == option.key,
                         onClick = { onSelectFilter(option.key) }
                     )
