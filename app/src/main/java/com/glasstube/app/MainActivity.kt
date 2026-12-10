@@ -17,10 +17,14 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -54,9 +58,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -93,6 +106,7 @@ import com.glasstube.app.ui.theme.liquidGlassOverlay
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
 
@@ -219,6 +233,14 @@ private fun GlassTubeRoot(
 
     val hazeState = rememberHazeState()
     val view = LocalView.current
+    var showStartupSplash by rememberSaveable { mutableStateOf(true) }
+
+    LaunchedEffect(Unit) {
+        if (showStartupSplash) {
+            delay(1_850L)
+            showStartupSplash = false
+        }
+    }
 
     LaunchedEffect(playerState.isFullscreen, playerState.hasActiveSession, playerState.isExpanded, view) {
         val allowFullscreen =
@@ -536,6 +558,107 @@ private fun GlassTubeRoot(
                 onDismiss = viewModel::closeCreatePlaylist
             )
         }
+
+        AnimatedVisibility(
+            visible = showStartupSplash,
+            enter = fadeIn(tween(240)),
+            exit = fadeOut(tween(420))
+        ) {
+            PixcleTubeStartupSplash(onDismiss = { showStartupSplash = false })
+        }
+    }
+}
+
+@Composable
+private fun PixcleTubeStartupSplash(onDismiss: () -> Unit) {
+    val logoScale = remember { Animatable(0.80f) }
+    val contentAlpha = remember { Animatable(0f) }
+
+    LaunchedEffect(Unit) {
+        contentAlpha.animateTo(1f, tween(durationMillis = 480, easing = FastOutSlowInEasing))
+        logoScale.animateTo(1f, tween(durationMillis = 620, easing = FastOutSlowInEasing))
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MonochromeColors.Obsidian)
+            .clickable(onClick = onDismiss),
+        contentAlignment = Alignment.Center
+    ) {
+        AmbientMonochromeBackdrop()
+
+        Column(
+            modifier = Modifier
+                .padding(horizontal = 32.dp)
+                .alpha(contentAlpha.value),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(116.dp)
+                    .scale(logoScale.value),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    Color(0x66FFFFFF),
+                                    Color(0x20FFFFFF),
+                                    Color.Transparent
+                                )
+                            ),
+                            CircleShape
+                        )
+                )
+                Box(
+                    modifier = Modifier
+                        .size(86.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(Color(0xFF0A0A0D))
+                        .border(1.2.dp, MonochromeColors.SpecularBright, RoundedCornerShape(24.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.size(56.dp)) {
+                        val u = size.width / 12f
+                        val fg = Color(0xFFF5F5F7)
+                        val cut = Color(0xFF060608)
+                        drawRect(fg, Offset(1.5f * u, 2.5f * u), Size(9f * u, 7f * u))
+                        drawRect(cut, Offset(4.8f * u, 4.1f * u), Size(1.1f * u, 3.8f * u))
+                        drawRect(cut, Offset(5.9f * u, 4.7f * u), Size(1.1f * u, 2.6f * u))
+                        drawRect(cut, Offset(7.0f * u, 5.4f * u), Size(1.1f * u, 1.2f * u))
+                    }
+                }
+            }
+
+            Text(
+                text = "PixcleTube",
+                style = MaterialTheme.typography.headlineMedium.copy(
+                    fontWeight = FontWeight.Bold,
+                    color = MonochromeColors.PureLight
+                )
+            )
+
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(MonochromeColors.GlassFillLow)
+                    .border(1.dp, MonochromeColors.SpecularMid, RoundedCornerShape(50))
+                    .padding(horizontal = 18.dp, vertical = 7.dp)
+            ) {
+                Text(
+                    text = "Aditya / Om",
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        color = MonochromeColors.PureLight
+                    )
+                )
+            }
+        }
     }
 }
 
@@ -568,7 +691,7 @@ private fun AccountCircleButton(
 
             session.isSignedIn -> {
                 val initial = (session.displayName.ifBlank { session.username })
-                    .firstOrNull()?.uppercaseChar()?.toString() ?: "G"
+                    .firstOrNull()?.uppercaseChar()?.toString() ?: "P"
                 Text(
                     text = initial,
                     style = MaterialTheme.typography.titleMedium.copy(

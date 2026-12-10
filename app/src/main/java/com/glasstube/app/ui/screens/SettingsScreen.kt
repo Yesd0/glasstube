@@ -290,6 +290,20 @@ fun SettingsScreen(
                     }
                 }
             }
+
+            // App Credit
+            FrostedGlassCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text("PixcleTube", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "Crafted by Aditya / Om",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
         }
     }
 }

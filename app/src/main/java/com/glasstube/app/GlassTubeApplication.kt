@@ -12,7 +12,7 @@ import com.glasstube.app.player.PlayerManager
 
 /**
  * Application container providing shared database, YouTube extractor repository,
- * Firebase/GitHub AccountRepository, AppSettingsRepository, Media3 PlayerManager, and DownloadCoordinator.
+ * local AccountRepository, AppSettingsRepository, Media3 PlayerManager, and DownloadCoordinator.
  */
 class GlassTubeApplication : Application() {
 

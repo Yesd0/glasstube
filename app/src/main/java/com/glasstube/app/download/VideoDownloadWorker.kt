@@ -47,7 +47,7 @@ class VideoDownloadWorker(
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val videoUrl = inputData.getString(KEY_VIDEO_URL) ?: return@withContext Result.failure()
-        val title = inputData.getString(KEY_TITLE) ?: "GlassTube Video"
+        val title = inputData.getString(KEY_TITLE) ?: "PixcleTube Video"
         val streamVideoUrl = inputData.getString(KEY_STREAM_VIDEO_URL)
         val streamAudioUrl = inputData.getString(KEY_STREAM_AUDIO_URL)
         val videoExt = inputData.getString(KEY_VIDEO_EXT) ?: "mp4"

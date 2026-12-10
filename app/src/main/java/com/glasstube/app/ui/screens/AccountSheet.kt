@@ -1,5 +1,9 @@
 package com.glasstube.app.ui.screens
 
+import android.content.Context
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -25,6 +29,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -34,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -42,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -51,6 +58,10 @@ import com.glasstube.app.ui.theme.AmbientMonochromeBackdrop
 import com.glasstube.app.ui.theme.FrostedGlassCard
 import com.glasstube.app.ui.theme.MonochromeColors
 import com.glasstube.app.ui.theme.MonochromeGlassPill
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 @Composable
 fun AccountSheet(
@@ -76,7 +87,37 @@ fun AccountSheet(
     var showNewForm by rememberSaveable { mutableStateOf(false) }
     var newDisplayName by rememberSaveable { mutableStateOf("") }
     var newUsername by rememberSaveable { mutableStateOf("") }
-    var newAvatarUrl by rememberSaveable { mutableStateOf("") }
+    var newAvatarPath by rememberSaveable { mutableStateOf("") }
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val activePhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { pickedUri: Uri? ->
+        if (pickedUri != null) {
+            scope.launch {
+                val savedUri = copyPickedImageToAppStorage(context, pickedUri)
+                if (savedUri.isNotBlank()) {
+                    editAvatarUrl = savedUri
+                    onUpdateProfile(editDisplayName, editUsername, savedUri)
+                }
+            }
+        }
+    }
+
+    val newProfilePhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { pickedUri: Uri? ->
+        if (pickedUri != null) {
+            scope.launch {
+                val savedUri = copyPickedImageToAppStorage(context, pickedUri)
+                if (savedUri.isNotBlank()) {
+                    newAvatarPath = savedUri
+                }
+            }
+        }
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         AmbientMonochromeBackdrop()
@@ -169,15 +210,31 @@ fun AccountSheet(
                     LocalTextField(
                         label = "Handle (@username)",
                         value = editUsername,
-                        placeholder = "glasstube",
+                        placeholder = "pixcletube",
                         onValueChange = { editUsername = it }
                     )
-                    LocalTextField(
-                        label = "Profile Picture URL (optional)",
-                        value = editAvatarUrl,
-                        placeholder = "https://...",
-                        onValueChange = { editAvatarUrl = it }
-                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        MonochromeGlassPill(
+                            label = if (editAvatarUrl.isBlank()) "Upload Profile Pic" else "Change Photo",
+                            icon = Icons.Rounded.PhotoLibrary,
+                            onClick = { activePhotoPicker.launch("image/*") }
+                        )
+                        if (editAvatarUrl.isNotBlank()) {
+                            MonochromeGlassPill(
+                                label = "Remove",
+                                icon = Icons.Rounded.DeleteOutline,
+                                onClick = {
+                                    editAvatarUrl = ""
+                                    onUpdateProfile(editDisplayName, editUsername, "")
+                                }
+                            )
+                        }
+                    }
 
                     MonochromeGlassPill(
                         label = "Save Local Profile",
@@ -225,20 +282,33 @@ fun AccountSheet(
                             placeholder = "personal",
                             onValueChange = { newUsername = it }
                         )
-                        LocalTextField(
-                            label = "Avatar URL (optional)",
-                            value = newAvatarUrl,
-                            placeholder = "https://...",
-                            onValueChange = { newAvatarUrl = it }
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            MonochromeGlassPill(
+                                label = if (newAvatarPath.isBlank()) "Upload Photo" else "Photo Selected",
+                                icon = Icons.Rounded.PhotoLibrary,
+                                selected = newAvatarPath.isNotBlank(),
+                                onClick = { newProfilePhotoPicker.launch("image/*") }
+                            )
+                            if (newAvatarPath.isNotBlank()) {
+                                MonochromeGlassPill(
+                                    label = "Clear",
+                                    icon = Icons.Rounded.DeleteOutline,
+                                    onClick = { newAvatarPath = "" }
+                                )
+                            }
+                        }
                         MonochromeGlassPill(
                             label = "Create Local Profile",
                             selected = true,
                             onClick = {
-                                onCreateProfile(newDisplayName, newUsername, newAvatarUrl)
+                                onCreateProfile(newDisplayName, newUsername, newAvatarPath)
                                 newDisplayName = ""
                                 newUsername = ""
-                                newAvatarUrl = ""
+                                newAvatarPath = ""
                                 showNewForm = false
                             }
                         )
@@ -308,7 +378,7 @@ private fun ProfileAvatarBadge(session: AccountSession, sizeDp: Int) {
             )
         } else {
             val ch = session.displayName.ifBlank { session.username }
-                .firstOrNull()?.uppercaseChar()?.toString() ?: "G"
+                .firstOrNull()?.uppercaseChar()?.toString() ?: "P"
             Text(
                 text = ch,
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
@@ -316,6 +386,20 @@ private fun ProfileAvatarBadge(session: AccountSession, sizeDp: Int) {
         }
     }
 }
+
+private suspend fun copyPickedImageToAppStorage(context: Context, uri: Uri): String =
+    withContext(Dispatchers.IO) {
+        runCatching {
+            val avatarsDir = File(context.filesDir, "avatars").apply { mkdirs() }
+            val dest = File(avatarsDir, "avatar_${System.currentTimeMillis()}.jpg")
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                dest.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            }
+            if (dest.exists() && dest.length() > 0L) Uri.fromFile(dest).toString() else ""
+        }.getOrDefault("")
+    }
 
 @Composable
 private fun LocalTextField(

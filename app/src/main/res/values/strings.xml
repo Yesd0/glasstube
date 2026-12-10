@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">GlassTube</string>
+    <string name="app_name">PixcleTube</string>
     <string name="download_channel_name">Offline Downloads</string>
     <string name="download_channel_description">Shows progress for offline video and audio downloads</string>
 </resources>

@@ -7,8 +7,8 @@ import java.util.UUID
 
 data class AccountSession(
     val id: String = DEFAULT_PROFILE_ID,
-    val username: String = "glasstube",
-    val displayName: String = "GlassTube User",
+    val username: String = "pixcletube",
+    val displayName: String = "PixcleTube User",
     val avatarUrl: String = ""
 ) {
     val isSignedIn: Boolean get() = displayName.isNotBlank() || username.isNotBlank()
@@ -46,8 +46,8 @@ class AccountRepository(context: Context) {
             val id = obj.optString("id").ifBlank { continue }
             list += AccountSession(
                 id = id,
-                username = obj.optString("username", "glasstube"),
-                displayName = obj.optString("displayName", "GlassTube User"),
+                username = obj.optString("username", "pixcletube"),
+                displayName = obj.optString("displayName", "PixcleTube User"),
                 avatarUrl = obj.optString("avatarUrl")
             )
         }
@@ -56,7 +56,7 @@ class AccountRepository(context: Context) {
 
     fun updateActiveProfile(displayName: String, username: String, avatarUrl: String): AccountSession {
         val current = getCurrentSession()
-        val cleanName = displayName.trim().ifBlank { "GlassTube User" }
+        val cleanName = displayName.trim().ifBlank { "PixcleTube User" }
         val cleanHandle = username.trim().lowercase().replace(Regex("[^a-z0-9._-]"), "")
             .ifBlank { current.username }
         val updated = current.copy(
