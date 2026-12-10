@@ -27,6 +27,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,13 +42,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Subscriptions
 import androidx.compose.material.icons.rounded.VideoLibrary
@@ -62,11 +61,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -74,9 +70,10 @@ import com.glasstube.app.ui.AppTab
 import com.glasstube.app.ui.MainViewModel
 import com.glasstube.app.ui.screens.ChannelSheet
 import com.glasstube.app.ui.screens.ExpandedPlayerScreen
-import com.glasstube.app.ui.screens.ExploreScreen
+import com.glasstube.app.ui.screens.HomeScreen
 import com.glasstube.app.ui.screens.LibraryScreen
 import com.glasstube.app.ui.screens.MiniPlayerCapsule
+import com.glasstube.app.ui.screens.SearchScreen
 import com.glasstube.app.ui.screens.SubscriptionsScreen
 import com.glasstube.app.ui.theme.AmbientMonochromeBackdrop
 import com.glasstube.app.ui.theme.GlassTubeTheme
@@ -186,7 +183,9 @@ private fun GlassTubeRoot(
     onFullscreenChanged: (Boolean) -> Unit
 ) {
     val selectedTab by viewModel.selectedTab.collectAsState()
-    val exploreState by viewModel.exploreState.collectAsState()
+    val homeState by viewModel.homeState.collectAsState()
+    val searchState by viewModel.searchState.collectAsState()
+    val searchHistory by viewModel.searchHistory.collectAsState()
     val subscriptions by viewModel.subscriptions.collectAsState()
     val subsFeedState by viewModel.subscriptionsFeedState.collectAsState()
     val watchHistory by viewModel.watchHistory.collectAsState()
@@ -196,18 +195,18 @@ private fun GlassTubeRoot(
     val mediaController by viewModel.playerManager.controllerFlow.collectAsState()
 
     val hazeState = rememberHazeState()
-    val focusManager = LocalFocusManager.current
     val view = LocalView.current
 
     LaunchedEffect(playerState.isFullscreen, view) {
         onFullscreenChanged(playerState.isFullscreen)
     }
 
-    BackHandler(enabled = channelState.isOpen || playerState.isExpanded) {
+    BackHandler(enabled = channelState.isOpen || playerState.isExpanded || searchState.isOpen) {
         when {
-            channelState.isOpen -> viewModel.closeChannel()
             playerState.isFullscreen -> viewModel.playerManager.setFullscreen(false)
             playerState.isExpanded -> viewModel.playerManager.setExpanded(false)
+            channelState.isOpen -> viewModel.closeChannel()
+            searchState.isOpen -> viewModel.closeSearch()
         }
     }
 
@@ -221,28 +220,18 @@ private fun GlassTubeRoot(
             AmbientMonochromeBackdrop()
 
             val bottomPad = if (playerState.hasActiveSession) 176.dp else 104.dp
-            val topPad = 112.dp
+            val topPad = 82.dp
 
             when (selectedTab) {
-                AppTab.EXPLORE -> {
-                    ExploreScreen(
-                        state = exploreState,
+                AppTab.HOME -> {
+                    HomeScreen(
+                        state = homeState,
                         topContentPadding = topPad,
                         bottomContentPadding = bottomPad,
-                        onTopicSelected = { query ->
-                            if (query.isEmpty()) viewModel.loadExploreFeed() else viewModel.submitSearch(query)
-                        },
+                        onOpenSearch = viewModel::openSearch,
+                        onRefresh = viewModel::refreshHomeRecommendations,
                         onVideoClick = viewModel::playVideo,
-                        onChannelClick = viewModel::openChannel,
-                        onLoadMore = viewModel::loadMoreExplore,
-                        onRetry = {
-                            val active = exploreState.activeQuery
-                            if (active == null || active.isBlank()) {
-                                viewModel.loadExploreFeed()
-                            } else {
-                                viewModel.submitSearch(active)
-                            }
-                        }
+                        onChannelClick = viewModel::openChannel
                     )
                 }
 
@@ -274,20 +263,10 @@ private fun GlassTubeRoot(
             }
         }
 
-        // Floating Liquid Glass Top Search & Brand Bar
-        LiquidGlassSearchHeader(
-            query = exploreState.searchQuery,
+        // Floating Liquid Glass Top Brand Bar with Search Icon
+        LiquidGlassTopBar(
             hazeState = hazeState,
-            onQueryChange = viewModel::updateSearchQuery,
-            onSubmit = {
-                focusManager.clearFocus()
-                viewModel.selectTab(AppTab.EXPLORE)
-                viewModel.submitSearch()
-            },
-            onClear = {
-                focusManager.clearFocus()
-                viewModel.loadExploreFeed()
-            },
+            onSearchClick = viewModel::openSearch,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
@@ -320,6 +299,29 @@ private fun GlassTubeRoot(
                 selectedTab = selectedTab,
                 hazeState = hazeState,
                 onSelectTab = viewModel::selectTab
+            )
+        }
+
+        // Search Page Overlay
+        AnimatedVisibility(
+            visible = searchState.isOpen,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            SearchScreen(
+                state = searchState,
+                searchHistory = searchHistory,
+                onQueryChange = viewModel::updateSearchQuery,
+                onSubmit = viewModel::submitSearch,
+                onClearQuery = viewModel::clearActiveSearchResults,
+                onDeleteHistory = viewModel::deleteSearchHistory,
+                onVideoClick = viewModel::playVideo,
+                onChannelClick = { url ->
+                    viewModel.closeSearch()
+                    viewModel.openChannel(url)
+                },
+                onLoadMore = viewModel::loadMoreSearch,
+                onClose = viewModel::closeSearch
             )
         }
 
@@ -377,77 +379,62 @@ private fun GlassTubeRoot(
 }
 
 @Composable
-private fun LiquidGlassSearchHeader(
-    query: String,
+private fun LiquidGlassTopBar(
     hazeState: HazeState,
-    onQueryChange: (String) -> Unit,
-    onSubmit: () -> Unit,
-    onClear: () -> Unit,
+    onSearchClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(54.dp)
+            .height(52.dp)
             .liquidGlassOverlay(
                 hazeState = hazeState,
-                shape = RoundedCornerShape(28.dp),
+                shape = RoundedCornerShape(26.dp),
                 tintAlpha = 0.10f
             )
-            .padding(horizontal = 16.dp),
+            .padding(start = 14.dp, end = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            imageVector = Icons.Rounded.Search,
-            contentDescription = "Search",
-            tint = MonochromeColors.PureLight,
-            modifier = Modifier.size(20.dp)
-        )
-        Spacer(modifier = Modifier.width(10.dp))
-        Box(
-            modifier = Modifier.weight(1f),
-            contentAlignment = Alignment.CenterStart
-        ) {
-            if (query.isEmpty()) {
-                Text(
-                    text = "Search GlassTube",
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        color = MonochromeColors.Silver,
-                        letterSpacing = 0.2.sp
-                    )
-                )
-            }
-            BasicTextField(
-                value = query,
-                onValueChange = onQueryChange,
-                singleLine = true,
-                textStyle = MaterialTheme.typography.titleMedium.copy(color = MonochromeColors.PureLight),
-                cursorBrush = SolidColor(MonochromeColors.PureLight),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-        if (query.isNotEmpty()) {
-            IconButton(
-                onClick = onClear,
-                modifier = Modifier.size(32.dp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MonochromeColors.PureLight),
+                contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = "Clear search",
-                    tint = MonochromeColors.Silver,
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    tint = MonochromeColors.Obsidian,
                     modifier = Modifier.size(18.dp)
                 )
             }
-        } else {
+            Spacer(modifier = Modifier.width(10.dp))
             Text(
-                text = "MONO",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    color = MonochromeColors.Ash,
+                text = "GlassTube",
+                style = MaterialTheme.typography.titleMedium.copy(
                     fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 1.4.sp
+                    letterSpacing = (-0.3).sp
                 )
+            )
+        }
+
+        IconButton(
+            onClick = onSearchClick,
+            modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(MonochromeColors.GlassFillLow)
+                .border(1.dp, MonochromeColors.SpecularMid, CircleShape)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Search,
+                contentDescription = "Search",
+                tint = MonochromeColors.PureLight,
+                modifier = Modifier.size(20.dp)
             )
         }
     }
@@ -473,10 +460,10 @@ private fun LiquidGlassBottomBar(
         verticalAlignment = Alignment.CenterVertically
     ) {
         BottomTabItem(
-            tab = AppTab.EXPLORE,
-            icon = Icons.Rounded.Explore,
-            selected = selectedTab == AppTab.EXPLORE,
-            onClick = { onSelectTab(AppTab.EXPLORE) },
+            tab = AppTab.HOME,
+            icon = Icons.Rounded.Home,
+            selected = selectedTab == AppTab.HOME,
+            onClick = { onSelectTab(AppTab.HOME) },
             modifier = Modifier.weight(1f)
         )
         BottomTabItem(

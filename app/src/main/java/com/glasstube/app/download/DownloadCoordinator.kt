@@ -70,6 +70,7 @@ class DownloadCoordinator(
                     videoUrl = details.url,
                     title = details.title,
                     channelName = details.channelName,
+                    channelAvatarUrl = details.channelAvatarUrl,
                     thumbnailUrl = details.thumbnailUrl,
                     durationSeconds = details.durationSeconds,
                     qualityLabel = qualityLabel,

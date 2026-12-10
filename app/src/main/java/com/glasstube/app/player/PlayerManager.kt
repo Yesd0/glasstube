@@ -163,6 +163,7 @@ class PlayerManager(
                         title = details.title,
                         channelName = details.channelName,
                         channelUrl = details.channelUrl,
+                        channelAvatarUrl = details.channelAvatarUrl,
                         thumbnailUrl = details.thumbnailUrl,
                         durationSeconds = details.durationSeconds,
                         positionMs = resumeMs,
@@ -219,10 +220,12 @@ class PlayerManager(
             putString(StreamMediaSourceFactory.EXTRA_AUDIO_URL, audioUri)
         }
 
+        val notificationArt = download.channelAvatarUrl.ifBlank { download.thumbnailUrl }
         val metadata = MediaMetadata.Builder()
             .setTitle(download.title)
             .setArtist(download.channelName)
-            .setArtworkUri(download.thumbnailUrl.takeIf { it.isNotBlank() }?.let(Uri::parse))
+            .setSubtitle(download.channelName)
+            .setArtworkUri(notificationArt.takeIf { it.isNotBlank() }?.let(Uri::parse))
             .build()
 
         val primaryUri = videoUri ?: audioUri.orEmpty()
@@ -383,10 +386,12 @@ class PlayerManager(
             putString(StreamMediaSourceFactory.EXTRA_AUDIO_URL, audioUrl)
         }
 
+        val notificationArt = details.channelAvatarUrl.ifBlank { details.thumbnailUrl }
         val metadata = MediaMetadata.Builder()
             .setTitle(details.title)
             .setArtist(details.channelName)
-            .setArtworkUri(details.thumbnailUrl.takeIf { it.isNotBlank() }?.let(Uri::parse))
+            .setSubtitle(details.channelName)
+            .setArtworkUri(notificationArt.takeIf { it.isNotBlank() }?.let(Uri::parse))
             .build()
 
         return MediaItem.Builder()

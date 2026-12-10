@@ -7,7 +7,6 @@ import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
 import androidx.media3.exoplayer.hls.HlsMediaSource
@@ -20,9 +19,8 @@ import com.glasstube.app.data.extractor.HttpClientProvider
 import com.glasstube.app.data.extractor.OkHttpDownloader
 
 /**
- * Custom Media3 MediaSource.Factory using OkHttp + 1 MB Range chunking + SimpleCache
- * to eliminate YouTube CDN throttling while supporting adaptive merging, audio tracks,
- * audio-only mode, HLS live streams, and offline playback.
+ * Custom Media3 MediaSource.Factory using OkHttp + 4 MB lookahead Range chunking
+ * without disk-cache lock contention so 4K/60fps streams play smoothly.
  */
 @OptIn(UnstableApi::class)
 class StreamMediaSourceFactory(context: Context) : MediaSource.Factory {
@@ -31,15 +29,9 @@ class StreamMediaSourceFactory(context: Context) : MediaSource.Factory {
         .setUserAgent(OkHttpDownloader.DEFAULT_USER_AGENT)
 
     private val chunkedHttpFactory = ChunkedRangeDataSource.Factory(okHttpDataSourceFactory)
-
-    private val cachedRemoteFactory = CacheDataSource.Factory()
-        .setCache(MediaCacheProvider.getCache(context))
-        .setUpstreamDataSourceFactory(chunkedHttpFactory)
-        .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
-
     private val localDataSourceFactory = DefaultDataSource.Factory(context.applicationContext)
 
-    private val remoteDefaultFactory = DefaultMediaSourceFactory(cachedRemoteFactory)
+    private val remoteDefaultFactory = DefaultMediaSourceFactory(chunkedHttpFactory)
     private val localDefaultFactory = DefaultMediaSourceFactory(localDataSourceFactory)
 
     override fun setDrmSessionManagerProvider(
@@ -72,7 +64,7 @@ class StreamMediaSourceFactory(context: Context) : MediaSource.Factory {
         val videoUrl = extras.getString(EXTRA_VIDEO_URL)
         val audioUrl = extras.getString(EXTRA_AUDIO_URL)
 
-        val activeDataFactory = if (isLocal) localDataSourceFactory else cachedRemoteFactory
+        val activeDataFactory = if (isLocal) localDataSourceFactory else chunkedHttpFactory
         val activeDefaultFactory = if (isLocal) localDefaultFactory else remoteDefaultFactory
 
         if (audioOnly && !audioUrl.isNullOrBlank()) {

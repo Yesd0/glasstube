@@ -6,15 +6,20 @@ import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSourceBitmapLoader
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.glasstube.app.MainActivity
+import com.glasstube.app.data.extractor.HttpClientProvider
+import com.glasstube.app.data.extractor.OkHttpDownloader
 
 /**
- * Foreground MediaSessionService powering background playback, audio-only listening,
- * lockscreen media controls, and Picture-in-Picture continuity.
+ * Foreground MediaSessionService powering background playback, 4K-tuned buffering,
+ * and reliable channel-logo artwork loading in media notifications.
  */
 class PlaybackService : MediaSessionService() {
 
@@ -30,7 +35,8 @@ class PlaybackService : MediaSessionService() {
             .build()
 
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, 50_000, 750, 1_500)
+            .setBufferDurationsMs(20_000, 60_000, 1_000, 2_000)
+            .setPrioritizeTimeOverSizeThresholds(true)
             .setBackBuffer(10_000, true)
             .build()
 
@@ -52,8 +58,17 @@ class PlaybackService : MediaSessionService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val artworkDataFactory = OkHttpDataSource.Factory(HttpClientProvider.sharedClient)
+            .setUserAgent(OkHttpDownloader.DEFAULT_USER_AGENT)
+        val bitmapLoader = CacheBitmapLoader(
+            DataSourceBitmapLoader.Builder(this)
+                .setDataSourceFactory(artworkDataFactory)
+                .build()
+        )
+
         mediaSession = MediaSession.Builder(this, createdPlayer)
             .setSessionActivity(sessionActivity)
+            .setBitmapLoader(bitmapLoader)
             .build()
     }
 

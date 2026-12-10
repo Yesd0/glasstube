@@ -1,7 +1,7 @@
 package com.glasstube.app.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -74,15 +75,14 @@ fun LibraryScreen(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             top = topContentPadding,
-            bottom = bottomContentPadding,
-            start = 16.dp,
-            end = 16.dp
-        ),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            bottom = bottomContentPadding
+        )
     ) {
         item(key = "library_controls") {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -108,20 +108,23 @@ fun LibraryScreen(
                     )
                 }
             }
+            HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
         }
 
         if (section == LibrarySection.DOWNLOADS) {
             if (downloads.isEmpty()) {
                 item(key = "empty_downloads") {
-                    EmptyLibraryCard(
-                        icon = Icons.Rounded.Download,
-                        title = "No offline downloads",
-                        body = "Open any video and tap Download to save video or audio for offline playback."
-                    )
+                    Box(modifier = Modifier.padding(16.dp)) {
+                        EmptyLibraryCard(
+                            icon = Icons.Rounded.Download,
+                            title = "No offline downloads",
+                            body = "Open any video and tap Download to save video or audio for offline playback."
+                        )
+                    }
                 }
             } else {
                 items(downloads, key = { it.videoUrl }) { download ->
-                    DownloadItemCard(
+                    DownloadItemRow(
                         download = download,
                         onPlay = { onPlayOffline(download) },
                         onDelete = { onDeleteDownload(download) }
@@ -131,15 +134,17 @@ fun LibraryScreen(
         } else {
             if (history.isEmpty()) {
                 item(key = "empty_history") {
-                    EmptyLibraryCard(
-                        icon = Icons.Rounded.History,
-                        title = "Watch history is empty",
-                        body = "Videos you play are saved locally so you can resume right where you left off."
-                    )
+                    Box(modifier = Modifier.padding(16.dp)) {
+                        EmptyLibraryCard(
+                            icon = Icons.Rounded.History,
+                            title = "Watch history is empty",
+                            body = "Videos you play are saved locally so you can resume right where you left off."
+                        )
+                    }
                 }
             } else {
                 items(history, key = { it.videoUrl }) { entry ->
-                    HistoryItemCard(
+                    HistoryItemRow(
                         entry = entry,
                         onPlay = { onPlayHistoryVideo(entry.videoUrl) },
                         onDelete = { onDeleteHistoryItem(entry.videoUrl) }
@@ -151,26 +156,25 @@ fun LibraryScreen(
 }
 
 @Composable
-private fun DownloadItemCard(
+private fun DownloadItemRow(
     download: DownloadEntity,
     onPlay: () -> Unit,
     onDelete: () -> Unit
 ) {
     val isReady = download.status == DownloadStatus.COMPLETED
-    FrostedGlassCard(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        onClick = { if (isReady) onPlay() }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = isReady, onClick = onPlay)
     ) {
         Row(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .width(124.dp)
+                    .width(136.dp)
                     .aspectRatio(16f / 9f)
-                    .clip(RoundedCornerShape(12.dp))
                     .background(MonochromeColors.Smoke),
                 contentAlignment = Alignment.Center
             ) {
@@ -183,16 +187,15 @@ private fun DownloadItemCard(
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(6.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xB8000000))
                         .padding(4.dp)
+                        .background(Color(0xCC000000), RoundedCornerShape(4.dp))
+                        .padding(3.dp)
                 ) {
                     Icon(
                         imageVector = if (download.isAudioOnly) Icons.Rounded.Headphones else Icons.Rounded.PlayArrow,
                         contentDescription = null,
                         tint = MonochromeColors.PureLight,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(14.dp)
                     )
                 }
             }
@@ -241,11 +244,12 @@ private fun DownloadItemCard(
                 )
             }
         }
+        HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
     }
 }
 
 @Composable
-private fun HistoryItemCard(
+private fun HistoryItemRow(
     entry: WatchHistoryEntity,
     onPlay: () -> Unit,
     onDelete: () -> Unit
@@ -254,20 +258,19 @@ private fun HistoryItemCard(
         (entry.positionMs.toFloat() / (entry.durationSeconds * 1000f)).coerceIn(0f, 1f)
     } else 0f
 
-    FrostedGlassCard(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        onClick = onPlay
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onPlay)
     ) {
         Row(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .width(124.dp)
+                    .width(136.dp)
                     .aspectRatio(16f / 9f)
-                    .clip(RoundedCornerShape(12.dp))
                     .background(MonochromeColors.Smoke)
             ) {
                 AsyncImage(
@@ -326,6 +329,7 @@ private fun HistoryItemCard(
                 )
             }
         }
+        HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
     }
 }
 

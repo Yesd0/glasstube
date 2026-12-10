@@ -11,30 +11,44 @@ import com.glasstube.app.data.extractor.VideoDetails
 import com.glasstube.app.data.extractor.VideoItem
 import com.glasstube.app.data.extractor.VideoStreamOption
 import com.glasstube.app.data.local.DownloadEntity
+import com.glasstube.app.data.local.SearchHistoryEntity
 import com.glasstube.app.data.local.SubscriptionEntity
 import com.glasstube.app.data.local.WatchHistoryEntity
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.schabi.newpipe.extractor.Page
 
 enum class AppTab(val label: String) {
-    EXPLORE("Explore"),
+    HOME("Home"),
     SUBSCRIPTIONS("Subs"),
     LIBRARY("Library")
 }
 
-data class ExploreUiState(
+data class HomeUiState(
+    val videos: List<VideoItem> = emptyList(),
+    val isLoading: Boolean = false,
+    val isColdStart: Boolean = true,
+    val errorMessage: String? = null
+)
+
+data class SearchUiState(
+    val isOpen: Boolean = false,
+    val query: String = "",
+    val activeQuery: String? = null,
+    val suggestions: List<String> = emptyList(),
     val videos: List<VideoItem> = emptyList(),
     val channels: List<ChannelSearchItem> = emptyList(),
-    val searchQuery: String = "",
-    val activeQuery: String? = null,
     val nextPage: Page? = null,
-    val isLoading: Boolean = true,
+    val isLoading: Boolean = false,
     val isLoadingMore: Boolean = false,
     val errorMessage: String? = null
 )
@@ -53,8 +67,8 @@ data class ChannelUiState(
 )
 
 /**
- * Shared root ViewModel driving Explore/Search, local Subscriptions feed,
- * Library (Downloads + History), Channel views, and Player actions.
+ * Shared root ViewModel driving personalized Home recommendations, dedicated Search
+ * with live suggestions, local Subscriptions feed, Library, Channel views, and Player actions.
  */
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -64,11 +78,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val playerManager = app.playerManager
     private val downloadCoordinator = app.downloadCoordinator
 
-    private val _selectedTab = MutableStateFlow(AppTab.EXPLORE)
+    private val _selectedTab = MutableStateFlow(AppTab.HOME)
     val selectedTab: StateFlow<AppTab> = _selectedTab.asStateFlow()
 
-    private val _exploreState = MutableStateFlow(ExploreUiState())
-    val exploreState: StateFlow<ExploreUiState> = _exploreState.asStateFlow()
+    private val _homeState = MutableStateFlow(HomeUiState())
+    val homeState: StateFlow<HomeUiState> = _homeState.asStateFlow()
+
+    private val _searchState = MutableStateFlow(SearchUiState())
+    val searchState: StateFlow<SearchUiState> = _searchState.asStateFlow()
 
     private val _subscriptionsFeedState = MutableStateFlow(SubscriptionsUiState())
     val subscriptionsFeedState: StateFlow<SubscriptionsUiState> = _subscriptionsFeedState.asStateFlow()
@@ -88,11 +105,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
+    val searchHistory: StateFlow<List<SearchHistoryEntity>> = database.searchHistoryDao()
+        .observeRecent()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    private var suggestionsJob: Job? = null
+    private var lastSeedSignature: String? = null
+
     init {
-        loadExploreFeed()
         viewModelScope.launch {
             subscriptions.collect { subs ->
                 refreshSubscriptionsFeed(subs)
+            }
+        }
+
+        // Automatically adapt Home recommendations as the user searches, watches, or subscribes.
+        viewModelScope.launch {
+            combine(
+                database.watchHistoryDao().observeAll(),
+                database.searchHistoryDao().observeRecent(),
+                database.subscriptionDao().observeAll()
+            ) { history, searches, subs ->
+                Triple(history, searches, subs)
+            }.collect { (history, searches, subs) ->
+                if (history.isEmpty() && searches.isEmpty() && subs.isEmpty()) {
+                    lastSeedSignature = null
+                    _homeState.value = HomeUiState(
+                        videos = emptyList(),
+                        isLoading = false,
+                        isColdStart = true
+                    )
+                } else {
+                    val signature = buildString {
+                        append(history.take(2).joinToString(",") { it.videoUrl })
+                        append("|")
+                        append(searches.take(2).joinToString(",") { it.query })
+                        append("|")
+                        append(subs.take(3).joinToString(",") { it.channelUrl })
+                    }
+                    if (signature != lastSeedSignature) {
+                        lastSeedSignature = signature
+                        loadRecommendedHome(history, searches, subs)
+                    }
+                }
             }
         }
     }
@@ -101,20 +156,99 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _selectedTab.value = tab
     }
 
-    fun updateSearchQuery(query: String) {
-        _exploreState.update { it.copy(searchQuery = query) }
+    fun refreshHomeRecommendations() {
+        viewModelScope.launch {
+            val history = database.watchHistoryDao().getAll()
+            val searches = database.searchHistoryDao().getRecent()
+            val subs = database.subscriptionDao().getAll()
+            if (history.isEmpty() && searches.isEmpty() && subs.isEmpty()) {
+                _homeState.value = HomeUiState(isColdStart = true, isLoading = false)
+            } else {
+                loadRecommendedHome(history, searches, subs)
+            }
+        }
     }
 
-    fun submitSearch(query: String = _exploreState.value.searchQuery) {
+    private fun loadRecommendedHome(
+        history: List<WatchHistoryEntity>,
+        searches: List<SearchHistoryEntity>,
+        subs: List<SubscriptionEntity>
+    ) {
+        viewModelScope.launch {
+            _homeState.update {
+                it.copy(
+                    isLoading = it.videos.isEmpty(),
+                    isColdStart = false,
+                    errorMessage = null
+                )
+            }
+            runCatching {
+                repository.fetchRecommendedHomeFeed(history, searches, subs)
+            }.onSuccess { videos ->
+                _homeState.value = HomeUiState(
+                    videos = videos,
+                    isLoading = false,
+                    isColdStart = false,
+                    errorMessage = null
+                )
+            }.onFailure { err ->
+                _homeState.update {
+                    it.copy(
+                        isLoading = false,
+                        isColdStart = false,
+                        errorMessage = err.localizedMessage ?: "Unable to load recommendations"
+                    )
+                }
+            }
+        }
+    }
+
+    fun openSearch() {
+        _searchState.update { it.copy(isOpen = true) }
+    }
+
+    fun closeSearch() {
+        suggestionsJob?.cancel()
+        _searchState.update { it.copy(isOpen = false) }
+    }
+
+    fun updateSearchQuery(query: String) {
+        _searchState.update {
+            it.copy(
+                query = query,
+                activeQuery = if (query.isBlank()) null else it.activeQuery,
+                videos = if (query.isBlank()) emptyList() else it.videos,
+                channels = if (query.isBlank()) emptyList() else it.channels
+            )
+        }
+        suggestionsJob?.cancel()
         val trimmed = query.trim()
         if (trimmed.isEmpty()) {
-            loadExploreFeed()
+            _searchState.update { it.copy(suggestions = emptyList()) }
             return
         }
+        suggestionsJob = viewModelScope.launch {
+            delay(200L)
+            val list = repository.fetchSearchSuggestions(trimmed)
+            _searchState.update { state ->
+                if (state.query.trim() == trimmed) state.copy(suggestions = list) else state
+            }
+        }
+    }
+
+    fun submitSearch(query: String = _searchState.value.query) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return
+        suggestionsJob?.cancel()
+
         viewModelScope.launch {
-            _exploreState.update {
+            database.searchHistoryDao().upsert(SearchHistoryEntity(query = trimmed))
+            _searchState.update {
                 it.copy(
+                    isOpen = true,
+                    query = trimmed,
                     activeQuery = trimmed,
+                    suggestions = emptyList(),
                     isLoading = true,
                     errorMessage = null,
                     videos = emptyList(),
@@ -125,7 +259,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             runCatching {
                 repository.search(trimmed, null)
             }.onSuccess { page ->
-                _exploreState.update {
+                _searchState.update {
                     it.copy(
                         videos = page.videos,
                         channels = page.channels,
@@ -134,7 +268,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             }.onFailure { err ->
-                _exploreState.update {
+                _searchState.update {
                     it.copy(
                         isLoading = false,
                         errorMessage = err.localizedMessage ?: "Search failed"
@@ -144,50 +278,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun loadExploreFeed() {
-        viewModelScope.launch {
-            _exploreState.update {
-                it.copy(
-                    activeQuery = null,
-                    searchQuery = "",
-                    isLoading = true,
-                    errorMessage = null,
-                    channels = emptyList()
-                )
-            }
-            runCatching {
-                repository.fetchTrending(null)
-            }.onSuccess { page ->
-                _exploreState.update {
-                    it.copy(
-                        videos = page.videos,
-                        nextPage = page.nextPage,
-                        isLoading = false
-                    )
-                }
-            }.onFailure { err ->
-                _exploreState.update {
-                    it.copy(
-                        isLoading = false,
-                        errorMessage = err.localizedMessage ?: "Unable to load feed"
-                    )
-                }
-            }
-        }
-    }
-
-    fun loadMoreExplore() {
-        val state = _exploreState.value
+    fun loadMoreSearch() {
+        val state = _searchState.value
         val page = state.nextPage ?: return
+        val query = state.activeQuery ?: return
         if (state.isLoading || state.isLoadingMore) return
 
         viewModelScope.launch {
-            _exploreState.update { it.copy(isLoadingMore = true) }
+            _searchState.update { it.copy(isLoadingMore = true) }
             runCatching {
-                val query = state.activeQuery
-                if (query.isNullOrBlank()) repository.fetchTrending(page) else repository.search(query, page)
+                repository.search(query, page)
             }.onSuccess { more ->
-                _exploreState.update { current ->
+                _searchState.update { current ->
                     current.copy(
                         videos = (current.videos + more.videos).distinctBy { it.url },
                         channels = (current.channels + more.channels).distinctBy { it.url },
@@ -196,8 +298,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             }.onFailure {
-                _exploreState.update { it.copy(isLoadingMore = false) }
+                _searchState.update { it.copy(isLoadingMore = false) }
             }
+        }
+    }
+
+    fun clearActiveSearchResults() {
+        _searchState.update {
+            it.copy(
+                query = "",
+                activeQuery = null,
+                suggestions = emptyList(),
+                videos = emptyList(),
+                channels = emptyList(),
+                nextPage = null,
+                errorMessage = null
+            )
+        }
+    }
+
+    fun deleteSearchHistory(query: String) {
+        viewModelScope.launch {
+            database.searchHistoryDao().delete(query)
         }
     }
 
@@ -270,6 +392,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun playVideo(videoUrl: String) {
+        _searchState.update { it.copy(isOpen = false) }
         playerManager.playVideo(videoUrl)
     }
 

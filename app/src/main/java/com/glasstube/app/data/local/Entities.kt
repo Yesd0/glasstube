@@ -25,6 +25,7 @@ data class WatchHistoryEntity(
     val title: String,
     val channelName: String,
     val channelUrl: String,
+    val channelAvatarUrl: String = "",
     val thumbnailUrl: String,
     val durationSeconds: Long,
     val positionMs: Long,
@@ -36,6 +37,7 @@ data class DownloadEntity(
     @PrimaryKey val videoUrl: String,
     val title: String,
     val channelName: String,
+    val channelAvatarUrl: String = "",
     val thumbnailUrl: String,
     val durationSeconds: Long,
     val qualityLabel: String,
@@ -48,4 +50,10 @@ data class DownloadEntity(
     val totalBytes: Long,
     val errorMessage: String? = null,
     val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "search_history")
+data class SearchHistoryEntity(
+    @PrimaryKey val query: String,
+    val searchedAt: Long = System.currentTimeMillis()
 )

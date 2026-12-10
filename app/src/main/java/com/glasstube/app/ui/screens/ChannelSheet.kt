@@ -102,10 +102,10 @@ fun ChannelSheet(
                 state.details != null -> {
                     val channel = state.details
                     LazyColumn(
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        contentPadding = PaddingValues(bottom = 24.dp)
                     ) {
                         item(key = "channel_banner") {
+                            Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                             FrostedGlassCard(shape = RoundedCornerShape(24.dp)) {
                                 Column {
                                     if (channel.bannerUrl.isNotBlank()) {
@@ -184,6 +184,7 @@ fun ChannelSheet(
                                         )
                                     }
                                 }
+                            }
                             }
                         }
 

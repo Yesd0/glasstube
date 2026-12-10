@@ -125,8 +125,8 @@ fun MiniPlayerCapsule(
         ) {
             Box(
                 modifier = Modifier
-                    .size(46.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .width(64.dp)
+                    .aspectRatio(16f / 9f)
                     .background(MonochromeColors.Smoke),
                 contentAlignment = Alignment.Center
             ) {
@@ -770,11 +770,11 @@ private fun VideoDetailsBody(
     val offline = state.offlineDownload
 
     LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item(key = "title_block") {
-            Column {
+            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                 Text(
                     text = state.displayTitle,
                     style = MaterialTheme.typography.headlineSmall
@@ -802,6 +802,7 @@ private fun VideoDetailsBody(
 
         if (activeVideo != null) {
             item(key = "channel_row") {
+                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                 FrostedGlassCard(
                     shape = RoundedCornerShape(20.dp),
                     onClick = { onOpenChannel(activeVideo.channelUrl) }
@@ -868,13 +869,15 @@ private fun VideoDetailsBody(
                         )
                     }
                 }
+                }
             }
 
             item(key = "action_pills") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     MonochromeGlassPill(
@@ -917,6 +920,7 @@ private fun VideoDetailsBody(
 
             if (activeVideo.description.isNotBlank()) {
                 item(key = "description") {
+                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                     FrostedGlassCard(
                         shape = RoundedCornerShape(18.dp),
                         onClick = onToggleDescription
@@ -935,6 +939,7 @@ private fun VideoDetailsBody(
                             )
                         }
                     }
+                    }
                 }
             }
 
@@ -942,7 +947,8 @@ private fun VideoDetailsBody(
                 item(key = "related_header") {
                     Text(
                         text = "Up Next",
-                        style = MaterialTheme.typography.titleMedium
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(horizontal = 16.dp)
                     )
                 }
 

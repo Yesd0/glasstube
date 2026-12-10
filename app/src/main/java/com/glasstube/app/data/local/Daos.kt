@@ -29,6 +29,9 @@ interface WatchHistoryDao {
     @Query("SELECT * FROM watch_history ORDER BY watchedAt DESC")
     fun observeAll(): Flow<List<WatchHistoryEntity>>
 
+    @Query("SELECT * FROM watch_history ORDER BY watchedAt DESC")
+    suspend fun getAll(): List<WatchHistoryEntity>
+
     @Query("SELECT * FROM watch_history WHERE videoUrl = :videoUrl LIMIT 1")
     suspend fun getByUrl(videoUrl: String): WatchHistoryEntity?
 
@@ -75,4 +78,22 @@ interface DownloadDao {
 
     @Query("DELETE FROM downloads WHERE videoUrl = :videoUrl")
     suspend fun delete(videoUrl: String)
+}
+
+@Dao
+interface SearchHistoryDao {
+    @Query("SELECT * FROM search_history ORDER BY searchedAt DESC LIMIT 20")
+    fun observeRecent(): Flow<List<SearchHistoryEntity>>
+
+    @Query("SELECT * FROM search_history ORDER BY searchedAt DESC LIMIT 10")
+    suspend fun getRecent(): List<SearchHistoryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: SearchHistoryEntity)
+
+    @Query("DELETE FROM search_history WHERE query = :query")
+    suspend fun delete(query: String)
+
+    @Query("DELETE FROM search_history")
+    suspend fun clearAll()
 }

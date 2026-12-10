@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Subscriptions
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -59,25 +60,24 @@ fun SubscriptionsScreen(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             top = topContentPadding,
-            bottom = bottomContentPadding,
-            start = 16.dp,
-            end = 16.dp
-        ),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            bottom = bottomContentPadding
+        )
     ) {
         item(key = "subs_header") {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column {
                     Text(
-                        text = "Local Subscriptions",
+                        text = "Subscriptions",
                         style = MaterialTheme.typography.headlineSmall
                     )
                     Text(
-                        text = "${subscriptions.size} channels stored privately on device",
+                        text = "${subscriptions.size} channels stored locally",
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
@@ -93,77 +93,83 @@ fun SubscriptionsScreen(
 
         if (subscriptions.isEmpty()) {
             item(key = "empty_subs") {
-                FrostedGlassCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(28.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Subscriptions,
-                            contentDescription = null,
-                            tint = MonochromeColors.Silver,
-                            modifier = Modifier.size(40.dp)
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(
-                            text = "No subscriptions yet",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "Open any video or channel and tap Subscribe. Your feed updates locally without signing into Google.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            textAlign = TextAlign.Center
-                        )
+                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    FrostedGlassCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(28.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Subscriptions,
+                                contentDescription = null,
+                                tint = MonochromeColors.Silver,
+                                modifier = Modifier.size(40.dp)
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = "No subscriptions yet",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Open any video or channel and tap Subscribe. Your feed updates locally without signing into Google.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                textAlign = TextAlign.Center
+                            )
+                        }
                     }
                 }
             }
         } else {
             item(key = "channel_strip") {
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(subscriptions, key = { it.channelUrl }) { channel ->
-                        Column(
-                            modifier = Modifier
-                                .width(72.dp)
-                                .clickable { onChannelClick(channel.channelUrl) },
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Box(
+                Column {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(subscriptions, key = { it.channelUrl }) { channel ->
+                            Column(
                                 modifier = Modifier
-                                    .size(56.dp)
-                                    .clip(CircleShape)
-                                    .background(MonochromeColors.Smoke)
-                                    .border(1.dp, MonochromeColors.SpecularBright, CircleShape),
-                                contentAlignment = Alignment.Center
+                                    .width(68.dp)
+                                    .clickable { onChannelClick(channel.channelUrl) },
+                                horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                if (channel.avatarUrl.isNotBlank()) {
-                                    AsyncImage(
-                                        model = channel.avatarUrl,
-                                        contentDescription = channel.channelName,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Person,
-                                        contentDescription = null,
-                                        tint = MonochromeColors.Silver
-                                    )
+                                Box(
+                                    modifier = Modifier
+                                        .size(54.dp)
+                                        .clip(CircleShape)
+                                        .background(MonochromeColors.Smoke)
+                                        .border(1.dp, MonochromeColors.SpecularBright, CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (channel.avatarUrl.isNotBlank()) {
+                                        AsyncImage(
+                                            model = channel.avatarUrl,
+                                            contentDescription = channel.channelName,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Person,
+                                            contentDescription = null,
+                                            tint = MonochromeColors.Silver
+                                        )
+                                    }
                                 }
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = channel.channelName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = channel.channelName,
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
                         }
                     }
+                    HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
                 }
             }
 

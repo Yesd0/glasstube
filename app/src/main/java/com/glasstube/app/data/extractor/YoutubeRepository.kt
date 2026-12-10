@@ -1,6 +1,8 @@
 package com.glasstube.app.data.extractor
 
+import com.glasstube.app.data.local.SearchHistoryEntity
 import com.glasstube.app.data.local.SubscriptionEntity
+import com.glasstube.app.data.local.WatchHistoryEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -17,7 +19,6 @@ import org.schabi.newpipe.extractor.channel.ChannelInfo
 import org.schabi.newpipe.extractor.channel.ChannelInfoItem
 import org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo
 import org.schabi.newpipe.extractor.channel.tabs.ChannelTabs
-import org.schabi.newpipe.extractor.kiosk.KioskInfo
 import org.schabi.newpipe.extractor.linkhandler.ListLinkHandler
 import org.schabi.newpipe.extractor.localization.ContentCountry
 import org.schabi.newpipe.extractor.localization.Localization
@@ -30,7 +31,8 @@ import org.schabi.newpipe.extractor.stream.VideoStream
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Fetches YouTube feeds, search pages, video streams, and channel data via NewPipeExtractor.
+ * Fetches YouTube feeds, search suggestions, personalized recommendations,
+ * video streams, and channel data via NewPipeExtractor.
  */
 class YoutubeRepository(
     val downloader: OkHttpDownloader = OkHttpDownloader()
@@ -43,34 +45,83 @@ class YoutubeRepository(
         }
     }
 
-    suspend fun fetchTrending(page: Page? = null): FeedPage = withContext(Dispatchers.IO) {
+    suspend fun fetchSearchSuggestions(query: String): List<String> = withContext(Dispatchers.IO) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return@withContext emptyList()
         ensureInitialized()
-        val service = ServiceList.YouTube
-        try {
-            val kioskList = service.kioskList
-            val defaultExtractor = kioskList.defaultKioskExtractor
-            if (page == null) {
-                defaultExtractor.fetchPage()
-                val info = KioskInfo.getInfo(defaultExtractor)
-                val mapped = mapInfoItems(info.relatedItems)
-                if (mapped.videos.isNotEmpty()) {
-                    return@withContext mapped.copy(nextPage = info.nextPage)
-                }
-            } else {
-                val more = KioskInfo.getMoreItems(service, defaultExtractor.url, page)
-                val mapped = mapInfoItems(more.items)
-                if (mapped.videos.isNotEmpty()) {
-                    return@withContext mapped.copy(nextPage = more.nextPage)
+        runCatching {
+            ServiceList.YouTube.suggestionExtractor.suggestionList(trimmed)
+                .filter { it.isNotBlank() }
+                .distinct()
+                .take(10)
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun fetchRecommendedHomeFeed(
+        watchHistory: List<WatchHistoryEntity>,
+        searchHistory: List<SearchHistoryEntity>,
+        subscriptions: List<SubscriptionEntity>
+    ): List<VideoItem> = coroutineScope {
+        if (watchHistory.isEmpty() && searchHistory.isEmpty() && subscriptions.isEmpty()) {
+            return@coroutineScope emptyList()
+        }
+        ensureInitialized()
+
+        val watchedUrls = watchHistory.map { it.videoUrl }.toSet()
+        val gate = Semaphore(permits = 4)
+        val buckets = mutableListOf<kotlinx.coroutines.Deferred<List<VideoItem>>>()
+
+        // 1. Related recommendations from the user's most recently watched videos
+        watchHistory.take(2).forEach { entry ->
+            buckets += async(Dispatchers.IO) {
+                gate.withPermit {
+                    runCatching {
+                        val info = StreamInfo.getInfo(ServiceList.YouTube, entry.videoUrl)
+                        mapInfoItems(info.relatedItems.orEmpty()).videos
+                    }.getOrDefault(emptyList())
                 }
             }
-        } catch (_: Exception) {
-            // YouTube deprecated or altered default trending kiosks in some regions; fall back below.
         }
 
-        val fallbackQuery = "ambient music coding documentary tech review"
-        val queryHandler = service.searchQHFactory.fromQuery(fallbackQuery, emptyList(), "")
-        val searchInfo = SearchInfo.getInfo(service, queryHandler)
-        mapInfoItems(searchInfo.relatedItems).copy(nextPage = searchInfo.nextPage)
+        // 2. Results matching recent search interests
+        searchHistory.take(2).forEach { queryEntry ->
+            buckets += async(Dispatchers.IO) {
+                gate.withPermit {
+                    runCatching {
+                        search(queryEntry.query, null).videos.take(8)
+                    }.getOrDefault(emptyList())
+                }
+            }
+        }
+
+        // 3. Uploads from subscribed channels
+        subscriptions.take(3).forEach { sub ->
+            buckets += async(Dispatchers.IO) {
+                gate.withPermit {
+                    runCatching {
+                        fetchChannelDetails(sub.channelUrl).videos.take(6)
+                    }.getOrDefault(emptyList())
+                }
+            }
+        }
+
+        val resolvedBuckets = buckets.awaitAll().filter { it.isNotEmpty() }
+        if (resolvedBuckets.isEmpty()) return@coroutineScope emptyList()
+
+        // Interleave across buckets so recommendations reflect mixed interests rather than one topic.
+        val interleaved = mutableListOf<VideoItem>()
+        val maxLen = resolvedBuckets.maxOf { it.size }
+        for (i in 0 until maxLen) {
+            for (bucket in resolvedBuckets) {
+                if (i < bucket.size) {
+                    interleaved += bucket[i]
+                }
+            }
+        }
+
+        val unique = interleaved.distinctBy { it.url }
+        val fresh = unique.filterNot { it.url in watchedUrls }
+        if (fresh.isNotEmpty()) fresh else unique
     }
 
     suspend fun search(query: String, page: Page? = null): FeedPage = withContext(Dispatchers.IO) {
@@ -177,14 +228,17 @@ class YoutubeRepository(
                 val height = parseResolutionHeight(stream.resolution)
                 val fps = stream.fps
                 val label = buildQualityLabel(stream.resolution, fps)
-                val formatName = stream.format?.name ?: "MP4"
+                val rawFormat = stream.format?.name ?: "MP4"
+                val codec = stream.codec.orEmpty()
+                val readableCodec = CodecSupportHelper.readableCodec(codec, rawFormat)
                 val mimeType = stream.format?.mimeType ?: "video/mp4"
                 VideoStreamOption(
                     id = "${stream.itag}_${stream.isVideoOnly}_$label",
                     qualityLabel = label,
                     height = height,
                     fps = fps,
-                    formatName = formatName,
+                    formatName = readableCodec,
+                    codec = codec,
                     mimeType = mimeType,
                     url = stream.content,
                     isVideoOnly = stream.isVideoOnly,
@@ -192,13 +246,13 @@ class YoutubeRepository(
                 )
             }
 
-        // Prefer videoOnly when multi-language audio tracks exist so switching audio works at every quality.
+        // Prioritize hardware-accelerated codecs (H.264/VP9 over software AV1) so 4K plays smoothly.
         return all
             .sortedWith(
                 compareByDescending<VideoStreamOption> { it.height }
                     .thenByDescending { it.fps }
+                    .thenByDescending { CodecSupportHelper.codecPriority(it.codec) }
                     .thenBy { if (preferVideoOnly) !it.isVideoOnly else it.isVideoOnly }
-                    .thenByDescending { it.formatName.contains("MP4", ignoreCase = true) }
                     .thenByDescending { it.bitrate }
             )
             .distinctBy { it.qualityLabel }

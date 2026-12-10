@@ -29,6 +29,7 @@ data class VideoStreamOption(
     val height: Int,
     val fps: Int,
     val formatName: String,
+    val codec: String = "",
     val mimeType: String,
     val url: String,
     val isVideoOnly: Boolean,

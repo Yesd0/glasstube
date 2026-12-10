@@ -1,0 +1,371 @@
+package com.glasstube.app.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.NorthWest
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.glasstube.app.data.local.SearchHistoryEntity
+import com.glasstube.app.ui.SearchUiState
+import com.glasstube.app.ui.components.ChannelResultCard
+import com.glasstube.app.ui.components.LoadingGlassSkeleton
+import com.glasstube.app.ui.components.VideoFeedCard
+import com.glasstube.app.ui.theme.AmbientMonochromeBackdrop
+import com.glasstube.app.ui.theme.FrostedGlassCard
+import com.glasstube.app.ui.theme.MonochromeColors
+import com.glasstube.app.ui.theme.MonochromeGlassPill
+
+@Composable
+fun SearchScreen(
+    state: SearchUiState,
+    searchHistory: List<SearchHistoryEntity>,
+    onQueryChange: (String) -> Unit,
+    onSubmit: (String) -> Unit,
+    onClearQuery: () -> Unit,
+    onDeleteHistory: (String) -> Unit,
+    onVideoClick: (String) -> Unit,
+    onChannelClick: (String) -> Unit,
+    onLoadMore: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val focusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val resultsListState = rememberLazyListState()
+
+    val shouldLoadMore by remember {
+        derivedStateOf {
+            val lastVisible = resultsListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            val total = resultsListState.layoutInfo.totalItemsCount
+            total > 0 && lastVisible >= total - 3
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (state.activeQuery == null) {
+            focusRequester.requestFocus()
+        }
+    }
+
+    LaunchedEffect(shouldLoadMore, state.nextPage) {
+        if (shouldLoadMore && state.nextPage != null && !state.isLoading && !state.isLoadingMore) {
+            onLoadMore()
+        }
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        AmbientMonochromeBackdrop()
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
+            // Monochrome Liquid Glass Search Input Header
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onClose) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        tint = MonochromeColors.PureLight
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(MonochromeColors.GlassFillLow)
+                        .border(1.dp, MonochromeColors.SpecularMid, RoundedCornerShape(24.dp))
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        if (state.query.isEmpty()) {
+                            Text(
+                                text = "Search YouTube",
+                                style = MaterialTheme.typography.bodyMedium.copy(color = MonochromeColors.Silver)
+                            )
+                        }
+                        BasicTextField(
+                            value = state.query,
+                            onValueChange = onQueryChange,
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.titleMedium.copy(color = MonochromeColors.PureLight),
+                            cursorBrush = SolidColor(MonochromeColors.PureLight),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(
+                                onSearch = {
+                                    focusManager.clearFocus()
+                                    onSubmit(state.query)
+                                }
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(focusRequester)
+                        )
+                    }
+                    if (state.query.isNotEmpty()) {
+                        IconButton(
+                            onClick = {
+                                onClearQuery()
+                                focusRequester.requestFocus()
+                            },
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Clear",
+                                tint = MonochromeColors.Silver,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = MonochromeColors.Ash,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
+
+            val showSuggestionsMode = state.activeQuery == null ||
+                (state.query.trim() != state.activeQuery && !state.isLoading)
+
+            if (showSuggestionsMode) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 24.dp)
+                ) {
+                    if (state.suggestions.isNotEmpty()) {
+                        items(state.suggestions, key = { "sug_$it" }) { suggestion ->
+                            SuggestionRow(
+                                text = suggestion,
+                                isHistory = false,
+                                onSearchClick = {
+                                    focusManager.clearFocus()
+                                    onSubmit(suggestion)
+                                },
+                                onFillClick = { onQueryChange(suggestion) },
+                                onDeleteClick = null
+                            )
+                        }
+                    }
+
+                    val matchingHistory = if (state.query.isBlank()) {
+                        searchHistory
+                    } else {
+                        searchHistory.filter {
+                            it.query.contains(state.query.trim(), ignoreCase = true)
+                        }
+                    }
+
+                    items(matchingHistory, key = { "hist_${it.query}" }) { entry ->
+                        SuggestionRow(
+                            text = entry.query,
+                            isHistory = true,
+                            onSearchClick = {
+                                focusManager.clearFocus()
+                                onSubmit(entry.query)
+                            },
+                            onFillClick = { onQueryChange(entry.query) },
+                            onDeleteClick = { onDeleteHistory(entry.query) }
+                        )
+                    }
+                }
+            } else if (state.isLoading) {
+                LazyColumn(modifier = Modifier.fillMaxSize()) {
+                    items(4, key = { "search_skeleton_$it" }) {
+                        LoadingGlassSkeleton()
+                    }
+                }
+            } else if (state.errorMessage != null && state.videos.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    FrostedGlassCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "Search failed",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = state.errorMessage,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+                            MonochromeGlassPill(
+                                label = "Retry",
+                                icon = Icons.Rounded.Refresh,
+                                selected = true,
+                                onClick = { onSubmit(state.activeQuery ?: state.query) }
+                            )
+                        }
+                    }
+                }
+            } else {
+                LazyColumn(
+                    state = resultsListState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 24.dp)
+                ) {
+                    if (state.channels.isNotEmpty()) {
+                        items(state.channels, key = { "search_channel_${it.url}" }) { channel ->
+                            ChannelResultCard(
+                                channel = channel,
+                                onClick = { onChannelClick(channel.url) }
+                            )
+                        }
+                    }
+
+                    items(state.videos, key = { "search_video_${it.url}" }) { video ->
+                        VideoFeedCard(
+                            video = video,
+                            onClick = { onVideoClick(video.url) },
+                            onChannelClick = { onChannelClick(video.channelUrl) }
+                        )
+                    }
+
+                    if (state.isLoadingMore) {
+                        item(key = "search_loading_more") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 16.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(color = MonochromeColors.PureLight)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SuggestionRow(
+    text: String,
+    isHistory: Boolean,
+    onSearchClick: () -> Unit,
+    onFillClick: () -> Unit,
+    onDeleteClick: (() -> Unit)?
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onSearchClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = if (isHistory) Icons.Rounded.History else Icons.Rounded.Search,
+            contentDescription = null,
+            tint = MonochromeColors.Silver,
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(modifier = Modifier.width(14.dp))
+        Text(
+            text = text,
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (onDeleteClick != null) {
+            IconButton(
+                onClick = onDeleteClick,
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Remove",
+                    tint = MonochromeColors.Ash,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+        IconButton(
+            onClick = onFillClick,
+            modifier = Modifier.size(32.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.NorthWest,
+                contentDescription = "Fill query",
+                tint = MonochromeColors.Silver,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}

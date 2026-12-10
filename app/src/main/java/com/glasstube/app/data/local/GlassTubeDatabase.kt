@@ -6,6 +6,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverter
 import androidx.room.TypeConverters
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 class DownloadConverters {
     @TypeConverter
@@ -20,9 +22,10 @@ class DownloadConverters {
     entities = [
         SubscriptionEntity::class,
         WatchHistoryEntity::class,
-        DownloadEntity::class
+        DownloadEntity::class,
+        SearchHistoryEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = true
 )
 @TypeConverters(DownloadConverters::class)
@@ -30,10 +33,23 @@ abstract class GlassTubeDatabase : RoomDatabase() {
     abstract fun subscriptionDao(): SubscriptionDao
     abstract fun watchHistoryDao(): WatchHistoryDao
     abstract fun downloadDao(): DownloadDao
+    abstract fun searchHistoryDao(): SearchHistoryDao
 
     companion object {
         @Volatile
         private var instance: GlassTubeDatabase? = null
+
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE watch_history ADD COLUMN channelAvatarUrl TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE downloads ADD COLUMN channelAvatarUrl TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS search_history (" +
+                        "query TEXT NOT NULL PRIMARY KEY, " +
+                        "searchedAt INTEGER NOT NULL)"
+                )
+            }
+        }
 
         fun getInstance(context: Context): GlassTubeDatabase {
             return instance ?: synchronized(this) {
@@ -41,7 +57,10 @@ abstract class GlassTubeDatabase : RoomDatabase() {
                     context.applicationContext,
                     GlassTubeDatabase::class.java,
                     "glasstube.db"
-                ).build().also { instance = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { instance = it }
             }
         }
     }
