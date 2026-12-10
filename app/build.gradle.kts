@@ -17,8 +17,22 @@ android {
         applicationId = "com.glasstube.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0.0"
+        val ciRunNumber = providers.environmentVariable("GITHUB_RUN_NUMBER")
+            .orNull?.toIntOrNull() ?: 0
+        versionCode = 2 + ciRunNumber
+        versionName = "1.1.$ciRunNumber"
+    }
+
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("glasstube-debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
+        }
     }
 
     buildTypes {
