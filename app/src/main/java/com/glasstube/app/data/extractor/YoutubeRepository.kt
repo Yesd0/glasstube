@@ -72,44 +72,76 @@ class YoutubeRepository(
         val gate = Semaphore(permits = 4)
         val buckets = mutableListOf<kotlinx.coroutines.Deferred<List<VideoItem>>>()
 
-        // 1. Related recommendations from the user's most recently watched videos
-        watchHistory.take(2).forEach { entry ->
+        // 1. Related recommendations from randomized recent watch history
+        watchHistory.take(8).shuffled().take(2).forEach { entry ->
             buckets += async(Dispatchers.IO) {
                 gate.withPermit {
                     runCatching {
                         val info = StreamInfo.getInfo(ServiceList.YouTube, entry.videoUrl)
-                        mapInfoItems(info.relatedItems.orEmpty()).videos
+                        mapInfoItems(info.relatedItems.orEmpty()).videos.shuffled().take(6)
                     }.getOrDefault(emptyList())
                 }
             }
         }
 
-        // 2. Results matching recent search interests
-        searchHistory.take(2).forEach { queryEntry ->
+        // 2. Results matching randomized recent searches
+        searchHistory.take(8).shuffled().take(2).forEach { queryEntry ->
             buckets += async(Dispatchers.IO) {
                 gate.withPermit {
                     runCatching {
-                        search(queryEntry.query, null).videos.take(8)
+                        search(queryEntry.query, null).videos.shuffled().take(6)
                     }.getOrDefault(emptyList())
                 }
             }
         }
 
-        // 3. Uploads from subscribed channels
-        subscriptions.take(3).forEach { sub ->
+        // 3. Uploads from a random subset of subscribed channels
+        subscriptions.shuffled().take(2).forEach { sub ->
             buckets += async(Dispatchers.IO) {
                 gate.withPermit {
                     runCatching {
-                        fetchChannelDetails(sub.channelUrl).videos.take(6)
+                        fetchChannelDetails(sub.channelUrl).videos.shuffled().take(4)
                     }.getOrDefault(emptyList())
                 }
             }
         }
 
-        val resolvedBuckets = buckets.awaitAll().filter { it.isNotEmpty() }
+        // 4. Random discovery topics + trending so Home always stays fresh and varied
+        val discoveryTopics = listOf(
+            "science documentary space physics",
+            "live music session acoustic",
+            "cinematic film photography essay",
+            "technology engineering teardown",
+            "nature wildlife 4k earth",
+            "world travel architecture",
+            "indie game development showcase",
+            "motorsport automotive documentary"
+        ).shuffled().take(2)
+
+        discoveryTopics.forEach { topic ->
+            buckets += async(Dispatchers.IO) {
+                gate.withPermit {
+                    runCatching {
+                        search(topic, null).videos.shuffled().take(6)
+                    }.getOrDefault(emptyList())
+                }
+            }
+        }
+
+        buckets += async(Dispatchers.IO) {
+            gate.withPermit {
+                runCatching {
+                    fetchTrending(null).videos.shuffled().take(10)
+                }.getOrDefault(emptyList())
+            }
+        }
+
+        val resolvedBuckets = buckets.awaitAll()
+            .filter { it.isNotEmpty() }
+            .shuffled()
         if (resolvedBuckets.isEmpty()) return@coroutineScope emptyList()
 
-        // Interleave across buckets so recommendations reflect mixed interests rather than one topic.
+        // Interleave across shuffled buckets first, then spread strictly so the same channel never repeats back-to-back.
         val interleaved = mutableListOf<VideoItem>()
         val maxLen = resolvedBuckets.maxOf { it.size }
         for (i in 0 until maxLen) {
@@ -122,7 +154,46 @@ class YoutubeRepository(
 
         val unique = interleaved.distinctBy { it.url }
         val fresh = unique.filterNot { it.url in watchedUrls }
-        if (fresh.isNotEmpty()) fresh else unique
+        diversifyByChannel(if (fresh.isNotEmpty()) fresh else unique)
+    }
+
+    private fun diversifyByChannel(items: List<VideoItem>): List<VideoItem> {
+        if (items.size <= 1) return items
+        val remaining = items.toMutableList()
+        val result = mutableListOf<VideoItem>()
+        val channelCounts = HashMap<String, Int>()
+        val recentChannels = ArrayDeque<String>(3)
+
+        while (remaining.isNotEmpty() && result.size < 40) {
+            val pickedIndex = remaining.indexOfFirst { item ->
+                val key = channelIdentity(item)
+                val count = channelCounts[key] ?: 0
+                count < 2 && key !in recentChannels
+            }.let { strictIdx ->
+                if (strictIdx >= 0) strictIdx
+                else remaining.indexOfFirst { item ->
+                    val key = channelIdentity(item)
+                    (channelCounts[key] ?: 0) < 2 && key != recentChannels.lastOrNull()
+                }
+            }
+
+            if (pickedIndex < 0) break
+
+            val chosen = remaining.removeAt(pickedIndex)
+            val key = channelIdentity(chosen)
+            result += chosen
+            channelCounts[key] = (channelCounts[key] ?: 0) + 1
+            if (recentChannels.size >= 3) {
+                recentChannels.removeFirst()
+            }
+            recentChannels.addLast(key)
+        }
+        return result
+    }
+
+    private fun channelIdentity(item: VideoItem): String {
+        val raw = item.channelUrl.ifBlank { item.channelName }.trim().lowercase()
+        return raw.ifBlank { item.url }
     }
 
     suspend fun fetchTrending(page: Page? = null): FeedPage = withContext(Dispatchers.IO) {

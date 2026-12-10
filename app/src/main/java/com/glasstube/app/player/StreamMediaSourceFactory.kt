@@ -68,20 +68,24 @@ class StreamMediaSourceFactory(context: Context) : MediaSource.Factory {
         val activeDefaultFactory = if (isLocal) localDefaultFactory else remoteDefaultFactory
 
         if (audioOnly && !audioUrl.isNullOrBlank()) {
+            val audioMediaItem = mediaItem.buildUpon().setUri(Uri.parse(audioUrl)).build()
             return ProgressiveMediaSource.Factory(activeDataFactory)
-                .createMediaSource(MediaItem.fromUri(Uri.parse(audioUrl)))
+                .createMediaSource(audioMediaItem)
         }
 
         if (!isLocal && isHls && !videoUrl.isNullOrBlank()) {
+            val hlsMediaItem = mediaItem.buildUpon().setUri(Uri.parse(videoUrl)).build()
             return HlsMediaSource.Factory(okHttpDataSourceFactory)
-                .createMediaSource(MediaItem.fromUri(Uri.parse(videoUrl)))
+                .createMediaSource(hlsMediaItem)
         }
 
         if (!videoUrl.isNullOrBlank() && !audioUrl.isNullOrBlank()) {
+            val videoMediaItem = mediaItem.buildUpon().setUri(Uri.parse(videoUrl)).build()
+            val audioMediaItem = mediaItem.buildUpon().setUri(Uri.parse(audioUrl)).build()
             val videoSource = ProgressiveMediaSource.Factory(activeDataFactory)
-                .createMediaSource(MediaItem.fromUri(Uri.parse(videoUrl)))
+                .createMediaSource(videoMediaItem)
             val audioSource = ProgressiveMediaSource.Factory(activeDataFactory)
-                .createMediaSource(MediaItem.fromUri(Uri.parse(audioUrl)))
+                .createMediaSource(audioMediaItem)
             return MergingMediaSource(true, videoSource, audioSource)
         }
 

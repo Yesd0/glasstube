@@ -52,6 +52,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Videocam
@@ -70,13 +71,17 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -151,27 +156,55 @@ fun MiniPlayerCapsule(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
-                modifier = Modifier
-                    .width(64.dp)
-                    .aspectRatio(16f / 9f)
-                    .background(MonochromeColors.Smoke),
+                modifier = Modifier.size(48.dp),
                 contentAlignment = Alignment.Center
             ) {
-                if (state.displayThumbnail.isNotBlank()) {
-                    AsyncImage(
-                        model = state.displayThumbnail,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                // Monochrome edge glow halo behind the YouTube channel icon (never flat video thumbnail)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    Color(0x70FFFFFF),
+                                    Color(0x28FFFFFF),
+                                    Color.Transparent
+                                )
+                            ),
+                            CircleShape
+                        )
+                )
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(MonochromeColors.Obsidian)
+                        .border(1.2.dp, MonochromeColors.SpecularBright, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (state.displayChannelAvatar.isNotBlank()) {
+                        AsyncImage(
+                            model = state.displayChannelAvatar,
+                            contentDescription = state.displayChannel,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = state.displayChannel,
+                            tint = MonochromeColors.PureLight,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
                 if (state.isAudioOnly) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(3.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0xBB000000))
+                            .clip(CircleShape)
+                            .background(Color(0xDD000000))
+                            .border(0.8.dp, MonochromeColors.SpecularMid, CircleShape)
                             .padding(3.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -179,7 +212,7 @@ fun MiniPlayerCapsule(
                             imageVector = Icons.Rounded.Headphones,
                             contentDescription = null,
                             tint = MonochromeColors.PureLight,
-                            modifier = Modifier.size(12.dp)
+                            modifier = Modifier.size(10.dp)
                         )
                     }
                 }
@@ -278,6 +311,7 @@ fun ExpandedPlayerScreen(
 ) {
     var showControls by remember { mutableStateOf(true) }
     var showUnifiedMenu by remember { mutableStateOf(false) }
+    var ambientModeEnabled by rememberSaveable { mutableStateOf(true) }
     var expandDescription by remember { mutableStateOf(false) }
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubPositionFraction by remember { mutableFloatStateOf(0f) }
@@ -304,6 +338,10 @@ fun ExpandedPlayerScreen(
 
     Box(modifier = modifier.fillMaxSize()) {
         AmbientMonochromeBackdrop()
+
+        if (ambientModeEnabled && !state.isFullscreen && !state.isInPipMode) {
+            AmbientPlayerGlow(thumbnailUrl = state.displayThumbnail)
+        }
 
         Column(
             modifier = Modifier
@@ -607,6 +645,8 @@ fun ExpandedPlayerScreen(
     if (showUnifiedMenu) {
         UnifiedPlayerMenuDialog(
             state = state,
+            ambientModeEnabled = ambientModeEnabled,
+            onToggleAmbientMode = { ambientModeEnabled = !ambientModeEnabled },
             onSetPlaybackSpeed = onSetPlaybackSpeed,
             onToggleAudioOnly = onToggleAudioOnly,
             onEnterPip = {
@@ -642,6 +682,57 @@ fun ExpandedPlayerScreen(
                 onDownload(active, null, audio, true)
             },
             onDismiss = { showUnifiedMenu = false }
+        )
+    }
+}
+
+@Composable
+private fun AmbientPlayerGlow(thumbnailUrl: String) {
+    val desaturateFilter = remember {
+        ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(410.dp)
+    ) {
+        if (thumbnailUrl.isNotBlank()) {
+            AsyncImage(
+                model = thumbnailUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                colorFilter = desaturateFilter,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .alpha(0.38f)
+                    .blur(64.dp)
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            Color(0x36FFFFFF),
+                            Color(0x14FFFFFF),
+                            Color.Transparent
+                        )
+                    )
+                )
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0x33000000),
+                            Color.Transparent,
+                            MonochromeColors.Obsidian.copy(alpha = 0.92f)
+                        )
+                    )
+                )
         )
     }
 }
@@ -1047,6 +1138,8 @@ private fun VideoDetailsBody(
 @Composable
 private fun UnifiedPlayerMenuDialog(
     state: PlayerUiState,
+    ambientModeEnabled: Boolean,
+    onToggleAmbientMode: () -> Unit,
     onSetPlaybackSpeed: (Float) -> Unit,
     onToggleAudioOnly: () -> Unit,
     onEnterPip: () -> Unit,
@@ -1284,9 +1377,17 @@ private fun UnifiedPlayerMenuDialog(
                             style = MaterialTheme.typography.titleMedium
                         )
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            MonochromeGlassPill(
+                                label = if (ambientModeEnabled) "Ambient On" else "Ambient Off",
+                                icon = Icons.Rounded.AutoAwesome,
+                                selected = ambientModeEnabled,
+                                onClick = onToggleAmbientMode
+                            )
                             MonochromeGlassPill(
                                 label = if (state.isFullscreen) "Exit Fullscreen" else "Fullscreen",
                                 icon = if (state.isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
