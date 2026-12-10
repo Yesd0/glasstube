@@ -331,7 +331,7 @@ fun ExpandedPlayerScreen(
                 }
 
                 // Custom Monochrome Liquid Glass Player HUD
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = showControls && !state.isInPipMode,
                     enter = fadeIn(),
                     exit = fadeOut(),

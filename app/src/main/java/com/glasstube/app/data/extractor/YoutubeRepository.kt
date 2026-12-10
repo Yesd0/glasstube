@@ -68,7 +68,7 @@ class YoutubeRepository(
         }
 
         val fallbackQuery = "ambient music coding documentary tech review"
-        val queryHandler = service.getSearchQueryHandler(fallbackQuery)
+        val queryHandler = service.searchQHFactory.fromQuery(fallbackQuery, emptyList(), "")
         val searchInfo = SearchInfo.getInfo(service, queryHandler)
         mapInfoItems(searchInfo.relatedItems).copy(nextPage = searchInfo.nextPage)
     }
@@ -76,7 +76,7 @@ class YoutubeRepository(
     suspend fun search(query: String, page: Page? = null): FeedPage = withContext(Dispatchers.IO) {
         ensureInitialized()
         val service = ServiceList.YouTube
-        val queryHandler = service.getSearchQueryHandler(query.trim())
+        val queryHandler = service.searchQHFactory.fromQuery(query.trim(), emptyList(), "")
         if (page == null) {
             val info = SearchInfo.getInfo(service, queryHandler)
             mapInfoItems(info.relatedItems).copy(nextPage = info.nextPage)
