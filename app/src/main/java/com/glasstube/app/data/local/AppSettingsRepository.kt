@@ -59,6 +59,8 @@ data class AppSettingsState(
     val selectedIconId: String = AppIconOption.PIXEL_MONO.id,
     val customIconPath: String = "",
     val defaultQualityLabel: String = "Auto",
+    val preferredVideoAudioCode: String = "default",
+    val preferredShortsAudioCode: String = "default",
     val skipSeconds: Int = 10,
     val autoPip: Boolean = true,
     val startAudioOnly: Boolean = false,
@@ -84,6 +86,8 @@ class AppSettingsRepository(context: Context) {
         customIconPath = prefs.getString(KEY_CUSTOM_ICON, "").orEmpty()
             .takeIf { it.isNotBlank() && File(it).exists() }.orEmpty(),
         defaultQualityLabel = prefs.getString(KEY_QUALITY, "Auto") ?: "Auto",
+        preferredVideoAudioCode = prefs.getString(KEY_VIDEO_AUDIO_LANG, "default") ?: "default",
+        preferredShortsAudioCode = prefs.getString(KEY_SHORTS_AUDIO_LANG, "default") ?: "default",
         skipSeconds = prefs.getInt(KEY_SKIP_SECONDS, 10),
         autoPip = prefs.getBoolean(KEY_AUTO_PIP, true),
         startAudioOnly = prefs.getBoolean(KEY_AUDIO_ONLY, false),
@@ -112,6 +116,18 @@ class AppSettingsRepository(context: Context) {
     fun setDefaultQuality(qualityLabel: String) {
         prefs.edit().putString(KEY_QUALITY, qualityLabel).apply()
         _state.value = _state.value.copy(defaultQualityLabel = qualityLabel)
+    }
+
+    fun setPreferredVideoAudio(languageCode: String) {
+        val clean = languageCode.trim().lowercase().ifBlank { "default" }
+        prefs.edit().putString(KEY_VIDEO_AUDIO_LANG, clean).apply()
+        _state.value = _state.value.copy(preferredVideoAudioCode = clean)
+    }
+
+    fun setPreferredShortsAudio(languageCode: String) {
+        val clean = languageCode.trim().lowercase().ifBlank { "default" }
+        prefs.edit().putString(KEY_SHORTS_AUDIO_LANG, clean).apply()
+        _state.value = _state.value.copy(preferredShortsAudioCode = clean)
     }
 
     fun setSkipSeconds(seconds: Int) {
@@ -206,6 +222,8 @@ class AppSettingsRepository(context: Context) {
         private const val KEY_ICON = "selected_icon"
         private const val KEY_CUSTOM_ICON = "custom_icon_path"
         private const val KEY_QUALITY = "default_quality"
+        private const val KEY_VIDEO_AUDIO_LANG = "preferred_video_audio_lang"
+        private const val KEY_SHORTS_AUDIO_LANG = "preferred_shorts_audio_lang"
         private const val KEY_SKIP_SECONDS = "skip_seconds"
         private const val KEY_AUTO_PIP = "auto_pip"
         private const val KEY_AUDIO_ONLY = "start_audio_only"

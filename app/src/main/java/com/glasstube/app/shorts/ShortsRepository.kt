@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import com.glasstube.app.data.extractor.AudioStreamOption
+import com.glasstube.app.data.extractor.AudioTrackPreferences
 import com.glasstube.app.data.extractor.ChannelAvatarCache
 import com.glasstube.app.data.extractor.CodecSupportHelper
 import com.glasstube.app.data.extractor.HttpClientProvider
@@ -335,17 +336,20 @@ class ShortsRepository(
         )
     }
 
-    suspend fun resolveShortStream(videoId: String): Result<ShortStreamSource> =
+    suspend fun resolveShortStream(
+        videoId: String,
+        preferredAudioCode: String = "default"
+    ): Result<ShortStreamSource> =
         withContext(Dispatchers.IO) {
             streamCache[videoId]?.let { cached ->
-                return@withContext Result.success(cached)
+                return@withContext Result.success(applyPreferredAudio(cached, preferredAudioCode))
             }
 
             // Primary: Proven NewPipe StreamInfo on canonical /watch?v= URL
             runCatching { resolveViaNewPipeWatch(videoId) }
                 .onSuccess { resolved ->
                     streamCache[videoId] = resolved
-                    return@withContext Result.success(resolved)
+                    return@withContext Result.success(applyPreferredAudio(resolved, preferredAudioCode))
                 }
 
             // Fallback 1: ANDROID_VR Innertube client (with full quality + audioTrack extraction)
@@ -353,7 +357,7 @@ class ShortsRepository(
                 .getOrNull()
                 ?.let { resolved ->
                     streamCache[videoId] = resolved
-                    return@withContext Result.success(resolved)
+                    return@withContext Result.success(applyPreferredAudio(resolved, preferredAudioCode))
                 }
 
             // Fallback 2: IOS Innertube client (with full quality + audioTrack extraction)
@@ -361,11 +365,39 @@ class ShortsRepository(
                 .getOrNull()
                 ?.let { resolved ->
                     streamCache[videoId] = resolved
-                    return@withContext Result.success(resolved)
+                    return@withContext Result.success(applyPreferredAudio(resolved, preferredAudioCode))
                 }
 
             Result.failure(IllegalStateException("Could not load stream for Short $videoId"))
         }
+
+    fun applyPreferredAudio(
+        source: ShortStreamSource,
+        preferredAudioCode: String
+    ): ShortStreamSource {
+        if (source.audioStreams.isEmpty()) return source
+        val pickedAudio = AudioTrackPreferences.pickPreferredTrack(
+            source.audioStreams,
+            preferredAudioCode
+        ) ?: return source
+        val currentQuality = source.selectedQuality
+        val upgradedVideo = if (
+            currentQuality != null &&
+            !currentQuality.isVideoOnly &&
+            pickedAudio.id != source.selectedAudio?.id
+        ) {
+            source.videoStreams.firstOrNull { it.isVideoOnly && it.height == currentQuality.height }
+                ?: source.videoStreams.firstOrNull { it.isVideoOnly }
+                ?: currentQuality
+        } else {
+            currentQuality
+        }
+        return source.copy(
+            selectedQuality = upgradedVideo,
+            selectedAudio = pickedAudio,
+            audioUrl = if (upgradedVideo?.isVideoOnly != false) pickedAudio.url else source.audioUrl
+        )
+    }
 
     fun invalidateCachedStream(videoId: String) {
         streamCache.remove(videoId)

@@ -126,6 +126,75 @@ data class VideoCommentItem(
     val likeCount: Int = 0
 )
 
+data class AudioLanguageOption(
+    val code: String,
+    val label: String,
+    val matchTokens: List<String>
+)
+
+object AudioTrackPreferences {
+    val LANGUAGES: List<AudioLanguageOption> = listOf(
+        AudioLanguageOption("default", "Default", emptyList()),
+        AudioLanguageOption("hi", "Hindi", listOf("hi", "hin", "hindi", "हिन्दी")),
+        AudioLanguageOption("en", "English", listOf("en", "eng", "english")),
+        AudioLanguageOption("es", "Spanish", listOf("es", "spa", "spanish", "español")),
+        AudioLanguageOption("ja", "Japanese", listOf("ja", "jpn", "japanese", "日本語")),
+        AudioLanguageOption("ko", "Korean", listOf("ko", "kor", "korean", "한국어")),
+        AudioLanguageOption("ta", "Tamil", listOf("ta", "tam", "tamil", "தமிழ்")),
+        AudioLanguageOption("te", "Telugu", listOf("te", "tel", "telugu", "తెలుగు")),
+        AudioLanguageOption("bn", "Bengali", listOf("bn", "ben", "bengali", "bangla", "বাংলা")),
+        AudioLanguageOption("mr", "Marathi", listOf("mr", "mar", "marathi", "मराठी")),
+        AudioLanguageOption("fr", "French", listOf("fr", "fra", "fre", "french", "français")),
+        AudioLanguageOption("de", "German", listOf("de", "deu", "ger", "german", "deutsch")),
+        AudioLanguageOption("pt", "Portuguese", listOf("pt", "por", "portuguese", "português")),
+        AudioLanguageOption("ar", "Arabic", listOf("ar", "ara", "arabic", "العربية")),
+        AudioLanguageOption("ru", "Russian", listOf("ru", "rus", "russian", "русский")),
+        AudioLanguageOption("id", "Indonesian", listOf("id", "ind", "indonesian", "bahasa"))
+    )
+
+    fun labelForCode(code: String): String {
+        val norm = code.trim().lowercase()
+        return LANGUAGES.firstOrNull { it.code == norm }?.label ?: "Default"
+    }
+
+    /**
+     * Picks the best matching audio track for [preferredCode], falling back cleanly
+     * to the Original / default audio track if the requested language is unavailable.
+     */
+    fun pickPreferredTrack(
+        options: List<AudioStreamOption>,
+        preferredCode: String
+    ): AudioStreamOption? {
+        if (options.isEmpty()) return null
+        val norm = preferredCode.trim().lowercase()
+        val normalFallback = options.firstOrNull { it.trackType == "ORIGINAL" }
+            ?: options.firstOrNull()
+
+        if (norm.isBlank() || norm == "default" || norm == "original") {
+            return normalFallback
+        }
+
+        val tokens = LANGUAGES.firstOrNull { it.code == norm }?.matchTokens ?: listOf(norm)
+        val matched = options.firstOrNull { track ->
+            val locale = track.localeCode.orEmpty().trim().lowercase()
+            val trackLangPrefix = track.trackId.orEmpty().trim().lowercase().substringBefore('.')
+            val name = track.trackName.orEmpty().trim().lowercase()
+            val display = track.displayLabel.trim().lowercase()
+
+            tokens.any { token ->
+                locale == token ||
+                    locale.startsWith("$token-") ||
+                    locale.startsWith("${token}_") ||
+                    trackLangPrefix == token ||
+                    trackLangPrefix.startsWith("$token-") ||
+                    name.contains(token) ||
+                    display.contains(token)
+            }
+        }
+        return matched ?: normalFallback
+    }
+}
+
 data class FeedPage(
     val videos: List<VideoItem>,
     val shorts: List<ShortItem> = emptyList(),

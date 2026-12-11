@@ -101,6 +101,7 @@ fun ShortsScreen(
     isLoading: Boolean,
     errorMessage: String?,
     isTabActive: Boolean,
+    preferredAudioCode: String = "default",
     likedVideoUrls: Set<String>,
     shortsRepository: ShortsRepository,
     onLoadMore: () -> Unit,
@@ -242,10 +243,11 @@ fun ShortsScreen(
 
             val cached = resolvedCache[item.videoId]
             val source = if (cached != null) {
-                cached
+                shortsRepository.applyPreferredAudio(cached, preferredAudioCode)
+                    .also { resolvedCache[item.videoId] = it }
             } else {
                 isResolvingCurrent = true
-                val res = shortsRepository.resolveShortStream(item.videoId)
+                val res = shortsRepository.resolveShortStream(item.videoId, preferredAudioCode)
                 isResolvingCurrent = false
                 res.getOrNull() ?: run {
                     isBufferingVideo = false
@@ -258,6 +260,24 @@ fun ShortsScreen(
 
             if (activePlayableVideoId != item.videoId) return@launch
             buildAndStartSource(item.videoId, source)
+        }
+    }
+
+    LaunchedEffect(preferredAudioCode) {
+        val snapshotKeys = resolvedCache.keys.toList()
+        var currentUpdated: ShortStreamSource? = null
+        val curVid = activePlayableVideoId
+        snapshotKeys.forEach { vid ->
+            val old = resolvedCache[vid] ?: return@forEach
+            val updated = shortsRepository.applyPreferredAudio(old, preferredAudioCode)
+            if (updated != old) {
+                resolvedCache[vid] = updated
+                if (vid == curVid) currentUpdated = updated
+            }
+        }
+        if (curVid != null && currentUpdated != null && isTabActive) {
+            val pos = shortsPlayer.currentPosition.coerceAtLeast(0L)
+            buildAndStartSource(curVid, currentUpdated!!, pos)
         }
     }
 
@@ -371,7 +391,7 @@ fun ShortsScreen(
                     listOfNotNull(items.getOrNull(idx + 1), items.getOrNull(idx + 2)).forEach { upcoming ->
                         if (upcoming.videoId !in resolvedCache) {
                             scope.launch {
-                                shortsRepository.resolveShortStream(upcoming.videoId)
+                                shortsRepository.resolveShortStream(upcoming.videoId, preferredAudioCode)
                                     .getOrNull()
                                     ?.let { resolvedCache[upcoming.videoId] = it }
                             }

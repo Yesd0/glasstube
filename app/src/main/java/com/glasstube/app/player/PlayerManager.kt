@@ -13,6 +13,7 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.glasstube.app.data.extractor.AudioStreamOption
+import com.glasstube.app.data.extractor.AudioTrackPreferences
 import com.glasstube.app.data.extractor.VideoDetails
 import com.glasstube.app.data.extractor.VideoStreamOption
 import com.glasstube.app.data.extractor.YoutubeRepository
@@ -157,7 +158,8 @@ class PlayerManager(
     fun playVideo(
         videoUrl: String,
         audioOnly: Boolean = _uiState.value.isAudioOnly,
-        preferredQualityLabel: String = "Auto"
+        preferredQualityLabel: String = "Auto",
+        preferredAudioCode: String = "default"
     ) {
         streamLoadJob?.cancel()
         liveBackupStage = 0
@@ -183,7 +185,10 @@ class PlayerManager(
                 } ?: 0L
 
                 val defaultQuality = pickDefaultQuality(details.videoStreams, preferredQualityLabel)
-                val defaultAudio = details.audioStreams.firstOrNull()
+                val defaultAudio = AudioTrackPreferences.pickPreferredTrack(
+                    details.audioStreams,
+                    preferredAudioCode
+                )
 
                 watchHistoryDao.upsert(
                     WatchHistoryEntity(
@@ -346,6 +351,16 @@ class PlayerManager(
             it.copy(selectedAudio = option, errorMessage = null)
         }
         enqueueInController(mediaItem, currentPos)
+    }
+
+    fun applyPreferredAudioLanguage(preferredAudioCode: String) {
+        val state = _uiState.value
+        val details = state.activeVideo ?: return
+        if (state.isOffline || details.audioStreams.isEmpty()) return
+        val picked = AudioTrackPreferences.pickPreferredTrack(details.audioStreams, preferredAudioCode) ?: return
+        if (picked.id != state.selectedAudio?.id) {
+            selectAudioTrack(picked)
+        }
     }
 
     fun setPlaybackSpeed(speed: Float) {

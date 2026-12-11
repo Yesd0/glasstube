@@ -471,6 +471,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearCustomAppIcon() = settingsRepository.clearCustomIcon()
     fun pinCustomIconShortcut() = settingsRepository.pinCustomIconShortcut()
     fun setDefaultQuality(q: String) = settingsRepository.setDefaultQuality(q)
+    fun setPreferredVideoAudio(code: String) {
+        settingsRepository.setPreferredVideoAudio(code)
+        playerManager.applyPreferredAudioLanguage(code)
+    }
+    fun setPreferredShortsAudio(code: String) = settingsRepository.setPreferredShortsAudio(code)
     fun setSkipSeconds(sec: Int) = settingsRepository.setSkipSeconds(sec)
     fun setAutoPip(enabled: Boolean) = settingsRepository.setAutoPip(enabled)
     fun setStartAudioOnly(enabled: Boolean) = settingsRepository.setStartAudioOnly(enabled)
@@ -1478,7 +1483,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         playerManager.playVideo(
             videoUrl = videoUrl,
             audioOnly = defaultAudioOnly,
-            preferredQualityLabel = settingsRepository.state.value.defaultQualityLabel
+            preferredQualityLabel = settingsRepository.state.value.defaultQualityLabel,
+            preferredAudioCode = settingsRepository.state.value.preferredVideoAudioCode
         )
     }
 
