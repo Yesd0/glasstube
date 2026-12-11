@@ -34,16 +34,24 @@ jobs:
         with:
           gradle-version: '9.6.0'
 
-      - name: Build Debug APK
-        run: gradle assembleDebug --no-daemon --stacktrace
+      - name: Build Phone & TV Debug APKs
+        run: gradle assemblePhoneDebug assembleTvDebug --no-daemon --stacktrace
 
-      - name: Verify Signed APK
+      - name: Verify Signed APKs
         run: |
-          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs app/build/outputs/apk/phone/debug/app-phone-debug.apk
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs app/build/outputs/apk/tv/debug/app-tv-debug.apk
 
-      - name: Upload Debug APK Artifact
+      - name: Upload Phone APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PixcleTube-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: PixcleTube-phone-apk
+          path: app/build/outputs/apk/phone/debug/app-phone-debug.apk
+          if-no-files-found: error
+
+      - name: Upload TV APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PixcleTube-tv-apk
+          path: app/build/outputs/apk/tv/debug/app-tv-debug.apk
           if-no-files-found: error

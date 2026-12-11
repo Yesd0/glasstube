@@ -15,6 +15,7 @@ import android.net.Uri
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
+import com.glasstube.app.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -96,6 +97,7 @@ class AppSettingsRepository(context: Context) {
     )
 
     fun selectAppIcon(option: AppIconOption) {
+        if (BuildConfig.IS_TV) return
         val pm = appContext.packageManager
         AppIconOption.entries.forEach { entry ->
             val targetState = if (entry == option) {

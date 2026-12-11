@@ -1,0 +1,35 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <!-- Obsidian monochrome background -->
+    <path
+        android:fillColor="#08080B"
+        android:pathData="M0,0h320v180h-320z" />
+    <!-- Subtle specular liquid-glass border -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M8,8h304v164h-304z"
+        android:strokeWidth="2"
+        android:strokeColor="#4DFFFFFF" />
+    <!-- Ambient top glow accent -->
+    <path
+        android:fillColor="#16FFFFFF"
+        android:pathData="M16,16h288v56h-288z" />
+    <!-- Centered Monochrome Pixel Play Emblem -->
+    <path
+        android:fillColor="#F5F5F7"
+        android:pathData="M108,46h104v8h-104zM100,54h120v64h-120zM108,118h104v8h-104z" />
+    <!-- Stepped pixel play cutout -->
+    <path
+        android:fillColor="#08080B"
+        android:pathData="M148,66h8v40h-8zM156,70h8v32h-8zM164,75h8v22h-8zM172,80h8v12h-8zM180,84h6v4h-6z" />
+    <!-- Minimalist TV underline bars -->
+    <path
+        android:fillColor="#A0A0AC"
+        android:pathData="M120,144h80v4h-80z" />
+    <path
+        android:fillColor="#F5F5F7"
+        android:pathData="M142,152h36v3h-36z" />
+</vector>

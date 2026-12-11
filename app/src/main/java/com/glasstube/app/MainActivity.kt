@@ -90,6 +90,7 @@ import com.glasstube.app.data.account.AccountSession
 import com.glasstube.app.data.extractor.VideoItem
 import com.glasstube.app.shorts.ShortsScreen
 import com.glasstube.app.player.PlaybackService
+import com.glasstube.app.tv.PixcleTubeTvRoot
 import com.glasstube.app.ui.AppTab
 import com.glasstube.app.ui.MainViewModel
 import com.glasstube.app.ui.screens.AccountSheet
@@ -131,16 +132,27 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
         super.onCreate(savedInstanceState)
+        if (BuildConfig.IS_TV) {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            WindowCompat.getInsetsController(window, window.decorView).apply {
+                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                hide(WindowInsetsCompat.Type.systemBars())
+            }
+        }
         requestNotificationPermissionIfNeeded()
         handleIncomingVideoIntent(intent)
 
         setContent {
             GlassTubeTheme {
-                GlassTubeRoot(
-                    viewModel = viewModel,
-                    onEnterPip = ::triggerPipMode,
-                    onFullscreenChanged = ::applyFullscreenState
-                )
+                if (BuildConfig.IS_TV) {
+                    PixcleTubeTvRoot(viewModel = viewModel)
+                } else {
+                    GlassTubeRoot(
+                        viewModel = viewModel,
+                        onEnterPip = ::triggerPipMode,
+                        onFullscreenChanged = ::applyFullscreenState
+                    )
+                }
             }
         }
     }
@@ -171,6 +183,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        if (BuildConfig.IS_TV) return
         val state = viewModel.playerManager.uiState.value
         val autoPip = viewModel.appSettings.value.autoPip
         if (autoPip && state.isExpanded && state.isPlaying && !state.isAudioOnly) {
@@ -187,6 +200,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun triggerPipMode() {
+        if (BuildConfig.IS_TV) return
         if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
         val params = PictureInPictureParams.Builder()
             .setAspectRatio(Rational(16, 9))

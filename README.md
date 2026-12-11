@@ -73,20 +73,21 @@ app/src/main/java/com/glasstube/app/
 
 ## Building the APK
 
-### GitHub Actions (Automatic CI)
-The workflow in [build-apk.yml](.github/workflows/build-apk.yml) automatically builds and signs `app-debug.apk` on every push to `main`:
+### GitHub Actions (Automatic CI — Phone & TV APKs)
+The workflow in [build-apk.yml](.github/workflows/build-apk.yml) automatically builds and signs both APKs on every push to `main`:
 1. Open the **Actions** tab → **Build PixcleTube APK**.
 2. Wait for the build and `apksigner` verification steps to finish.
-3. Download **`PixcleTube-debug-apk`** from **Artifacts** or install a prebuilt release from [Releases](https://github.com/Yesd0/glasstube/releases).
+3. Download **`PixcleTube-phone-apk`** / **`PixcleTube-tv-apk`** from **Artifacts** or install both APKs from [Releases](https://github.com/Yesd0/glasstube/releases).
 
 ### Local Build (Android Studio / Gradle)
 ```bash
 git clone https://github.com/Yesd0/glasstube.git
 cd glasstube
-gradle assembleDebug
+gradle assemblePhoneDebug assembleTvDebug
 ```
 - **Requirements:** JDK 21, Gradle `9.6.0`, Android SDK Platform `37.1`, Build-Tools `37.0.0`.
-- **Output:** `app/build/outputs/apk/debug/app-debug.apk`.
+- **Phone APK:** `app/build/outputs/apk/phone/debug/app-phone-debug.apk`.
+- **Android TV APK:** `app/build/outputs/apk/tv/debug/app-tv-debug.apk`.
 
 ---
 

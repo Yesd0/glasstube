@@ -23,6 +23,19 @@ android {
         versionName = "1.1.$ciRunNumber"
     }
 
+    flavorDimensions += "device"
+    productFlavors {
+        create("phone") {
+            dimension = "device"
+            buildConfigField("boolean", "IS_TV", "false")
+        }
+        create("tv") {
+            dimension = "device"
+            applicationIdSuffix = ".tv"
+            buildConfigField("boolean", "IS_TV", "true")
+        }
+    }
+
     signingConfigs {
         getByName("debug") {
             storeFile = file("glasstube-debug.keystore")
