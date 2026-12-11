@@ -9,7 +9,7 @@ Built with **Kotlin**, **Jetpack Compose**, **Media3 (ExoPlayer + MediaSessionSe
 [![Build PixcleTube APK](https://github.com/Yesd0/glasstube/actions/workflows/build-apk.yml/badge.svg)](https://github.com/Yesd0/glasstube/actions/workflows/build-apk.yml)
 [![Latest Release](https://img.shields.io/github/v/release/Yesd0/glasstube?label=APK%20Release&color=111114)](https://github.com/Yesd0/glasstube/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Android%208.0%2B-18181c)](https://developer.android.com)
-[![License: MIT](https://img.shields.io/badge/License-MIT-222228)](LICENSE)
+[![License: All Rights Reserved](https://img.shields.io/badge/License-All%20Rights%20Reserved-222228)](LICENSE)
 
 [Download Latest APK](https://github.com/Yesd0/glasstube/releases/latest) · [Actions Builds](https://github.com/Yesd0/glasstube/actions)
 
@@ -90,7 +90,7 @@ gradle assembleDebug
 
 ---
 
-## Disclaimer & License
+## Disclaimer & Copyright
 
-PixcleTube is a personal, open-source YouTube client built for educational and personal use and is not affiliated with YouTube or Google LLC.  
-Licensed under the [MIT License](LICENSE) — © 2026 [Yesd0](https://github.com/Yesd0).
+PixcleTube is a personal YouTube client and is not affiliated with YouTube or Google LLC.  
+Copyright © 2026 Aditya / Om ([Yesd0](https://github.com/Yesd0)). All Rights Reserved — see [LICENSE](LICENSE).
