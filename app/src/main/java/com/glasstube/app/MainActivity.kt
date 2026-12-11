@@ -89,6 +89,7 @@ import com.glasstube.app.GlassTubeApplication
 import com.glasstube.app.data.account.AccountSession
 import com.glasstube.app.data.extractor.VideoItem
 import com.glasstube.app.shorts.ShortsScreen
+import com.glasstube.app.player.PlaybackService
 import com.glasstube.app.ui.AppTab
 import com.glasstube.app.ui.MainViewModel
 import com.glasstube.app.ui.screens.AccountSheet
@@ -191,6 +192,14 @@ class MainActivity : ComponentActivity() {
             .setAspectRatio(Rational(16, 9))
             .build()
         enterPictureInPictureMode(params)
+    }
+
+    override fun onDestroy() {
+        if (isFinishing && !isChangingConfigurations) {
+            viewModel.playerManager.stopAndClose()
+            stopService(Intent(this, PlaybackService::class.java))
+        }
+        super.onDestroy()
     }
 
     private fun handleIncomingVideoIntent(intent: Intent?) {

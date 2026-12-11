@@ -127,21 +127,33 @@ class PlaybackService : MediaSessionService() {
         return mediaSession
     }
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        super.onStartCommand(intent, flags, startId)
+        return START_NOT_STICKY
+    }
+
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val activePlayer = mediaSession?.player
-        if (activePlayer == null || !activePlayer.playWhenReady || activePlayer.mediaItemCount == 0) {
-            stopSelf()
-        }
+        stopAndReleaseAllPlayback()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
-        mediaSession?.run {
-            player.release()
-            release()
-            mediaSession = null
-        }
-        exoPlayer = null
+        stopAndReleaseAllPlayback()
         super.onDestroy()
+    }
+
+    private fun stopAndReleaseAllPlayback() {
+        exoPlayer?.run {
+            playWhenReady = false
+            stop()
+            clearMediaItems()
+        }
+        mediaSession?.release()
+        mediaSession = null
+        exoPlayer?.release()
+        exoPlayer = null
     }
 }
 

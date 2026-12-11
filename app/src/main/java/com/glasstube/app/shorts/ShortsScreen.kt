@@ -67,6 +67,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -137,7 +140,37 @@ fun ShortsScreen(
 
     DisposableEffect(Unit) {
         onDispose {
+            shortsPlayer.stop()
             shortsPlayer.release()
+        }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, isTabActive, isUserPaused, activePlayableVideoId) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE,
+                Lifecycle.Event.ON_STOP -> {
+                    if (shortsPlayer.isPlaying) {
+                        shortsPlayer.pause()
+                    }
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    if (isTabActive && !isUserPaused && activePlayableVideoId != null) {
+                        shortsPlayer.setPlaybackSpeed(playbackSpeed)
+                        shortsPlayer.play()
+                    }
+                }
+                Lifecycle.Event.ON_DESTROY -> {
+                    shortsPlayer.stop()
+                    shortsPlayer.clearMediaItems()
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
 
