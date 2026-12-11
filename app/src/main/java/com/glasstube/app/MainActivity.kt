@@ -616,7 +616,7 @@ private fun GlassTubeRoot(
                 onSkipBy = viewModel.playerManager::skipBy,
                 onSelectQuality = viewModel.playerManager::selectQuality,
                 onSelectAudioTrack = viewModel.playerManager::selectAudioTrack,
-                onSelectSubtitle = viewModel::playerManager::selectSubtitle,
+                onSelectSubtitle = viewModel.playerManager::selectSubtitle,
                 onToggleAmbientMode = viewModel::setAmbientModeEnabled,
                 onSetPlaybackSpeed = viewModel.playerManager::setPlaybackSpeed,
                 onToggleAudioOnly = viewModel.playerManager::toggleAudioOnly,
