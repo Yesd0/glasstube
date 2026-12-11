@@ -18,15 +18,11 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Forum
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Refresh
@@ -47,6 +43,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -74,6 +71,7 @@ import com.glasstube.app.R
 import com.glasstube.app.data.extractor.ChannelAvatarCache
 import com.glasstube.app.data.extractor.HttpClientProvider
 import com.glasstube.app.data.extractor.VideoItem
+import com.glasstube.app.player.ChunkedRangeDataSource
 import com.glasstube.app.ui.theme.FrostedGlassCard
 import com.glasstube.app.ui.theme.MonochromeColors
 import com.glasstube.app.ui.theme.MonochromeGlassPill
@@ -111,6 +109,8 @@ fun ShortsScreen(
     var activePlayableVideoId by remember { mutableStateOf<String?>(null) }
     var isUserPaused by remember { mutableStateOf(false) }
     var isResolvingCurrent by remember { mutableStateOf(false) }
+    var isBufferingVideo by remember { mutableStateOf(false) }
+    var hasRenderedFirstFrame by remember { mutableStateOf(false) }
     var streamErrorMessage by remember { mutableStateOf<String?>(null) }
     val resolvedCache = remember { mutableStateMapOf<String, ShortStreamSource>() }
 
@@ -131,7 +131,10 @@ fun ShortsScreen(
     fun prepareAndPlay(item: ShortItem) {
         scope.launch {
             isUserPaused = false
+            isBufferingVideo = true
+            hasRenderedFirstFrame = false
             streamErrorMessage = null
+
             val cached = resolvedCache[item.videoId]
             val source = if (cached != null) {
                 cached
@@ -140,6 +143,7 @@ fun ShortsScreen(
                 val res = shortsRepository.resolveShortStream(item.videoId)
                 isResolvingCurrent = false
                 res.getOrElse { err ->
+                    isBufferingVideo = false
                     streamErrorMessage = err.localizedMessage ?: "Unable to stream Short"
                     return@launch
                 }.also {
@@ -149,24 +153,25 @@ fun ShortsScreen(
 
             if (activePlayableVideoId != item.videoId) return@launch
 
-            val dsFactory = OkHttpDataSource.Factory(HttpClientProvider.sharedClient)
+            val okFactory = OkHttpDataSource.Factory(HttpClientProvider.sharedClient)
                 .setUserAgent(source.userAgent)
+            val chunkedFactory = ChunkedRangeDataSource.Factory(okFactory)
 
             val mediaSource = when {
                 source.isHls -> {
-                    HlsMediaSource.Factory(dsFactory)
+                    HlsMediaSource.Factory(okFactory)
                         .setAllowChunklessPreparation(true)
                         .createMediaSource(MediaItem.fromUri(source.videoUrl))
                 }
                 !source.audioUrl.isNullOrBlank() -> {
-                    val vSource = ProgressiveMediaSource.Factory(dsFactory)
+                    val vSource = ProgressiveMediaSource.Factory(chunkedFactory)
                         .createMediaSource(MediaItem.fromUri(source.videoUrl))
-                    val aSource = ProgressiveMediaSource.Factory(dsFactory)
+                    val aSource = ProgressiveMediaSource.Factory(chunkedFactory)
                         .createMediaSource(MediaItem.fromUri(source.audioUrl))
                     MergingMediaSource(true, vSource, aSource)
                 }
                 else -> {
-                    ProgressiveMediaSource.Factory(dsFactory)
+                    ProgressiveMediaSource.Factory(chunkedFactory)
                         .createMediaSource(MediaItem.fromUri(source.videoUrl))
                 }
             }
@@ -182,10 +187,24 @@ fun ShortsScreen(
 
     DisposableEffect(shortsPlayer) {
         val listener = object : Player.Listener {
+            override fun onRenderedFirstFrame() {
+                hasRenderedFirstFrame = true
+                isBufferingVideo = false
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                isBufferingVideo = playbackState == Player.STATE_BUFFERING
+                if (playbackState == Player.STATE_READY && shortsPlayer.videoSize.width > 0) {
+                    hasRenderedFirstFrame = true
+                }
+            }
+
             override fun onPlayerError(error: PlaybackException) {
                 val vid = activePlayableVideoId ?: return
                 resolvedCache.remove(vid)
                 shortsRepository.invalidateCachedStream(vid)
+                isBufferingVideo = false
+                hasRenderedFirstFrame = false
                 streamErrorMessage = "Stream error (${error.errorCodeName})"
             }
         }
@@ -211,7 +230,7 @@ fun ShortsScreen(
                 }
             }
 
-            errorMessage != null && items.isEmpty() -> {
+            items.isEmpty() -> {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -225,7 +244,10 @@ fun ShortsScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Text("Shorts unavailable", style = MaterialTheme.typography.titleMedium)
-                            Text(errorMessage, style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                text = errorMessage ?: "No Shorts returned right now. Tap Retry to reload.",
+                                style = MaterialTheme.typography.bodySmall
+                            )
                             MonochromeGlassPill(
                                 label = "Retry",
                                 icon = Icons.Rounded.Refresh,
@@ -237,10 +259,11 @@ fun ShortsScreen(
                 }
             }
 
-            items.isNotEmpty() -> {
+            else -> {
                 val pagerState = rememberPagerState(pageCount = { items.size })
+                val settledId = items.getOrNull(pagerState.currentPage)?.videoId
 
-                LaunchedEffect(pagerState.currentPage, items.size, isTabActive) {
+                LaunchedEffect(pagerState.currentPage, settledId, isTabActive) {
                     val idx = pagerState.currentPage
                     val current = items.getOrNull(idx) ?: return@LaunchedEffect
                     activePlayableVideoId = current.videoId
@@ -287,6 +310,7 @@ fun ShortsScreen(
                             .fillMaxSize()
                             .background(MonochromeColors.Obsidian)
                     ) {
+                        // Keep thumbnail visible until first video frame renders (eliminates black flash)
                         AsyncImage(
                             model = shortItem.thumbnailUrl,
                             contentDescription = shortItem.title,
@@ -301,15 +325,21 @@ fun ShortsScreen(
                                         useController = false
                                         resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                                         setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                                        setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                                        setBackgroundColor(android.graphics.Color.TRANSPARENT)
                                     }
                                 },
                                 update = { view ->
                                     if (view.player !== shortsPlayer) {
                                         view.player = shortsPlayer
                                     }
+                                    view.setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                                    view.setBackgroundColor(android.graphics.Color.TRANSPARENT)
                                     view.keepScreenOn = !isUserPaused && isTabActive
                                 },
-                                modifier = Modifier.fillMaxSize()
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .alpha(if (hasRenderedFirstFrame) 1f else 0f)
                             )
                         }
 
@@ -365,7 +395,7 @@ fun ShortsScreen(
                             )
                         }
 
-                        if (isCurrent && isResolvingCurrent) {
+                        if (isCurrent && (isResolvingCurrent || (isBufferingVideo && !hasRenderedFirstFrame))) {
                             CircularProgressIndicator(
                                 color = MonochromeColors.PureLight,
                                 modifier = Modifier.align(Alignment.Center)

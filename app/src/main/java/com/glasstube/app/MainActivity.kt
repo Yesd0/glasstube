@@ -501,6 +501,7 @@ private fun GlassTubeRoot(
             AccountSheet(
                 state = accountState,
                 onOpenYouTubeSignIn = viewModel::openYouTubeSignIn,
+                onOpenYouTubeChannelSwitcher = viewModel::openYouTubeChannelSwitcher,
                 onSyncYouTube = viewModel::syncYouTubeNow,
                 onDisconnectYouTube = viewModel::disconnectYouTubeAccount,
                 onOpenYourChannel = viewModel::openYourChannel,
@@ -673,6 +674,7 @@ private fun GlassTubeRoot(
             YouTubeSignInSheet(
                 isConnecting = accountState.isConnectingYouTube,
                 errorMessage = accountState.youtubeError,
+                mode = accountState.youtubeWebMode,
                 onCookiesCaptured = viewModel::onYouTubeCookiesCaptured,
                 onClose = viewModel::closeYouTubeSignIn
             )

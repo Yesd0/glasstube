@@ -343,6 +343,7 @@ fun ExpandedPlayerScreen(
 ) {
     var showControls by remember { mutableStateOf(true) }
     var showUnifiedMenu by remember { mutableStateOf(false) }
+    var showDownloadDialog by remember { mutableStateOf(false) }
     var expandDescription by remember { mutableStateOf(false) }
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubPositionFraction by remember { mutableFloatStateOf(0f) }
@@ -860,6 +861,10 @@ fun ExpandedPlayerScreen(
                             expandDescription = expandDescription,
                             onToggleDescription = { expandDescription = !expandDescription },
                             onOpenUnifiedMenu = { showUnifiedMenu = true },
+                            onOpenDownload = { showDownloadDialog = true },
+                            onSaveCurrentToPlaylist = state.activeVideo?.let { details ->
+                                onSaveToPlaylist?.let { cb -> { cb(details) } }
+                            },
                             onToggleLike = onToggleLike,
                             onToggleLiveChat = onToggleLiveChat,
                             onSendLiveChatMessage = onSendLiveChatMessage,
@@ -917,17 +922,24 @@ fun ExpandedPlayerScreen(
             onSelectAudioTrack = { track ->
                 onSelectAudioTrack(track)
             },
+            onDismiss = { showUnifiedMenu = false }
+        )
+    }
+
+    if (showDownloadDialog && state.activeVideo != null) {
+        DownloadOptionsDialog(
+            state = state,
             onDownloadVideo = { quality, audio ->
-                val active = state.activeVideo ?: return@UnifiedPlayerMenuDialog
-                showUnifiedMenu = false
+                val active = state.activeVideo ?: return@DownloadOptionsDialog
+                showDownloadDialog = false
                 onDownload(active, quality, audio, false)
             },
             onDownloadAudio = { audio ->
-                val active = state.activeVideo ?: return@UnifiedPlayerMenuDialog
-                showUnifiedMenu = false
+                val active = state.activeVideo ?: return@DownloadOptionsDialog
+                showDownloadDialog = false
                 onDownload(active, null, audio, true)
             },
-            onDismiss = { showUnifiedMenu = false }
+            onDismiss = { showDownloadDialog = false }
         )
     }
 }
@@ -1167,6 +1179,8 @@ private fun VideoDetailsBody(
     expandDescription: Boolean,
     onToggleDescription: () -> Unit,
     onOpenUnifiedMenu: () -> Unit,
+    onOpenDownload: () -> Unit,
+    onSaveCurrentToPlaylist: (() -> Unit)?,
     onToggleLike: (String) -> Unit,
     onToggleLiveChat: (Boolean) -> Unit,
     onSendLiveChatMessage: (String) -> Unit,
@@ -1307,6 +1321,22 @@ private fun VideoDetailsBody(
                         onClick = { onToggleLike(activeVideo.url) }
                     )
 
+                    if (!state.isOffline && !activeVideo.isLive) {
+                        MonochromeGlassPill(
+                            label = "Download",
+                            icon = Icons.Rounded.Download,
+                            onClick = onOpenDownload
+                        )
+                    }
+
+                    if (onSaveCurrentToPlaylist != null) {
+                        MonochromeGlassPill(
+                            label = "Save",
+                            icon = Icons.Rounded.PlaylistAdd,
+                            onClick = onSaveCurrentToPlaylist
+                        )
+                    }
+
                     if (activeVideo.isLive || liveChatState.isAvailable) {
                         MonochromeGlassPill(
                             label = if (liveChatState.messages.isNotEmpty()) {
@@ -1428,12 +1458,9 @@ private fun UnifiedPlayerMenuDialog(
     onSaveToPlaylist: (() -> Unit)?,
     onSelectQuality: (VideoStreamOption) -> Unit,
     onSelectAudioTrack: (AudioStreamOption) -> Unit,
-    onDownloadVideo: (VideoStreamOption, AudioStreamOption?) -> Unit,
-    onDownloadAudio: (AudioStreamOption?) -> Unit,
     onDismiss: () -> Unit
 ) {
     val activeVideo = state.activeVideo
-    val selectedAudio = state.selectedAudio ?: activeVideo?.audioStreams?.firstOrNull()
     var speedDraft by remember(state.playbackSpeed) { mutableFloatStateOf(state.playbackSpeed) }
     var selectedCategory by remember { mutableStateOf(PlayerMenuCategory.SPEED) }
 
@@ -1698,31 +1725,89 @@ private fun UnifiedPlayerMenuDialog(
                                 )
                             }
                         }
-
-                        if (activeVideo != null && !state.isOffline) {
-                            HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
-                            Text(
-                                text = "Download Offline",
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            if (selectedAudio != null) {
-                                QualityOptionRow(
-                                    title = "Audio Only (${selectedAudio.shortLabel})",
-                                    subtitle = selectedAudio.displayLabel,
-                                    isSelected = false,
-                                    onClick = { onDownloadAudio(selectedAudio) }
-                                )
-                            }
-                            activeVideo.videoStreams.take(6).forEach { option ->
-                                QualityOptionRow(
-                                    title = "Video ${option.qualityLabel}",
-                                    subtitle = "${option.formatName} • ${if (option.isVideoOnly) "Video + Audio" else "Single file"}",
-                                    isSelected = false,
-                                    onClick = { onDownloadVideo(option, selectedAudio) }
-                                )
-                            }
-                        }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DownloadOptionsDialog(
+    state: PlayerUiState,
+    onDownloadVideo: (VideoStreamOption, AudioStreamOption?) -> Unit,
+    onDownloadAudio: (AudioStreamOption?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val activeVideo = state.activeVideo ?: return
+    val selectedAudio = state.selectedAudio ?: activeVideo.audioStreams.firstOrNull()
+
+    Dialog(onDismissRequest = onDismiss) {
+        FrostedGlassCard(
+            shape = RoundedCornerShape(26.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 520.dp)
+                .background(Color(0xF00B0B0E), RoundedCornerShape(26.dp))
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = null,
+                            tint = MonochromeColors.PureLight
+                        )
+                        Text(
+                            text = "Download Video",
+                            style = MaterialTheme.typography.headlineSmall
+                        )
+                    }
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close",
+                            tint = MonochromeColors.Silver
+                        )
+                    }
+                }
+                Text(
+                    text = activeVideo.title,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MonochromeColors.Silver,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
+
+                if (selectedAudio != null) {
+                    QualityOptionRow(
+                        title = "Audio Only (${selectedAudio.shortLabel})",
+                        subtitle = selectedAudio.displayLabel,
+                        isSelected = false,
+                        onClick = { onDownloadAudio(selectedAudio) }
+                    )
+                }
+                activeVideo.videoStreams.take(7).forEach { option ->
+                    QualityOptionRow(
+                        title = "Video ${option.qualityLabel}",
+                        subtitle = "${option.formatName} • ${if (option.isVideoOnly) "Video + Audio" else "Single file"}",
+                        isSelected = false,
+                        onClick = { onDownloadVideo(option, selectedAudio) }
+                    )
                 }
             }
         }

@@ -52,24 +52,38 @@ import com.glasstube.app.ui.theme.FrostedGlassCard
 import com.glasstube.app.ui.theme.MonochromeColors
 import com.glasstube.app.ui.theme.MonochromeGlassPill
 
+enum class YouTubeWebSheetMode {
+    SIGN_IN,
+    CHANNEL_SWITCHER
+}
+
 private const val YOUTUBE_LOGIN_URL =
     "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true&continue=https%3A%2F%2Fm.youtube.com%2F&hl=en"
 
+private const val YOUTUBE_SWITCHER_URL =
+    "https://www.youtube.com/channel_switcher?app=desktop&persist_app=1&next=https%3A%2F%2Fm.youtube.com%2F"
+
 private const val CHROME_MOBILE_UA =
     "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+private const val CHROME_DESKTOP_UA =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun YouTubeSignInSheet(
     isConnecting: Boolean,
     errorMessage: String?,
+    mode: YouTubeWebSheetMode = YouTubeWebSheetMode.SIGN_IN,
     onCookiesCaptured: (String) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val startUrl = if (mode == YouTubeWebSheetMode.CHANNEL_SWITCHER) YOUTUBE_SWITCHER_URL else YOUTUBE_LOGIN_URL
     var pageProgress by remember { mutableIntStateOf(0) }
-    var currentUrl by remember { mutableStateOf(YOUTUBE_LOGIN_URL) }
-    var capturedLocally by remember { mutableStateOf(false) }
+    var currentUrl by remember(mode) { mutableStateOf(startUrl) }
+    var capturedLocally by remember(mode) { mutableStateOf(false) }
+    var leftSwitcherOnce by remember(mode) { mutableStateOf(false) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
     fun collectMergedYouTubeCookies(): String {
@@ -92,8 +106,21 @@ fun YouTubeSignInSheet(
 
     fun tryAutoComplete(url: String?) {
         if (capturedLocally || isConnecting) return
-        val host = url?.let { runCatching { android.net.Uri.parse(it).host }.getOrNull() }.orEmpty()
+        val rawUrl = url.orEmpty()
+        val host = runCatching { android.net.Uri.parse(rawUrl).host }.getOrNull().orEmpty()
         if (!host.endsWith("youtube.com")) return
+
+        if (mode == YouTubeWebSheetMode.CHANNEL_SWITCHER) {
+            // Stay open while user is actively choosing a channel on /channel_switcher or /signin_passive
+            if (rawUrl.contains("channel_switcher") || rawUrl.contains("signin")) {
+                return
+            }
+            if (!leftSwitcherOnce && rawUrl.contains("m.youtube.com") || rawUrl == "https://www.youtube.com/") {
+                leftSwitcherOnce = true
+            }
+            if (!leftSwitcherOnce) return
+        }
+
         val cookies = collectMergedYouTubeCookies()
         if (hasAuthenticatedSession(cookies)) {
             capturedLocally = true
@@ -153,7 +180,11 @@ fun YouTubeSignInSheet(
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Sign in with YouTube",
+                        text = if (mode == YouTubeWebSheetMode.CHANNEL_SWITCHER) {
+                            "Switch YouTube Channel"
+                        } else {
+                            "Sign in with YouTube"
+                        },
                         style = MaterialTheme.typography.titleMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -232,7 +263,11 @@ fun YouTubeSignInSheet(
                                 setSupportZoom(true)
                                 builtInZoomControls = false
                                 mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                                userAgentString = CHROME_MOBILE_UA
+                                userAgentString = if (mode == YouTubeWebSheetMode.CHANNEL_SWITCHER) {
+                                    CHROME_DESKTOP_UA
+                                } else {
+                                    CHROME_MOBILE_UA
+                                }
                             }
 
                             webChromeClient = object : WebChromeClient() {
@@ -269,7 +304,7 @@ fun YouTubeSignInSheet(
                                 }
                             }
 
-                            loadUrl(YOUTUBE_LOGIN_URL)
+                            loadUrl(startUrl)
                             webViewRef = this
                         }
                     }

@@ -74,6 +74,7 @@ import java.io.File
 fun AccountSheet(
     state: AccountUiState,
     onOpenYouTubeSignIn: () -> Unit,
+    onOpenYouTubeChannelSwitcher: () -> Unit = {},
     onSyncYouTube: () -> Unit,
     onDisconnectYouTube: () -> Unit,
     onOpenYourChannel: () -> Unit,
@@ -287,75 +288,84 @@ fun AccountSheet(
                             )
                         }
 
-                        if (yt.availableChannels.size > 1) {
-                            Text(
-                                text = "Switch YouTube Channel (${yt.availableChannels.size})",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MonochromeColors.Silver
-                            )
-                            yt.availableChannels.forEach { channel ->
-                                val isCurrent = channel.isSelected ||
-                                    (yt.selectedPageId.isNotBlank() && channel.pageId == yt.selectedPageId)
-                                Row(
+                        Text(
+                            text = if (yt.availableChannels.size > 1) {
+                                "Switch YouTube Channel (${yt.availableChannels.size})"
+                            } else {
+                                "Your YouTube Channels"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MonochromeColors.Silver
+                        )
+
+                        yt.availableChannels.forEach { channel ->
+                            val isCurrent = channel.isSelected ||
+                                (yt.selectedPageId.isNotBlank() && channel.pageId == yt.selectedPageId)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (isCurrent) MonochromeColors.GlassFillLow else Color.Transparent)
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (isCurrent) MonochromeColors.SpecularBright else MonochromeColors.SpecularDim,
+                                        shape = RoundedCornerShape(14.dp)
+                                    )
+                                    .clickable { onSwitchYouTubeChannel(channel) }
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(if (isCurrent) MonochromeColors.GlassFillLow else Color.Transparent)
-                                        .border(
-                                            width = 1.dp,
-                                            color = if (isCurrent) MonochromeColors.SpecularBright else MonochromeColors.SpecularDim,
-                                            shape = RoundedCornerShape(14.dp)
-                                        )
-                                        .clickable { onSwitchYouTubeChannel(channel) }
-                                        .padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(MonochromeColors.Graphite),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .clip(CircleShape)
-                                            .background(MonochromeColors.Graphite),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (channel.avatarUrl.isNotBlank()) {
-                                            AsyncImage(
-                                                model = channel.avatarUrl,
-                                                contentDescription = channel.displayName,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                        } else {
-                                            Icon(
-                                                imageVector = Icons.Rounded.AccountCircle,
-                                                contentDescription = null,
-                                                tint = MonochromeColors.PureLight
-                                            )
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = channel.displayName,
-                                            style = MaterialTheme.typography.titleSmall
+                                    if (channel.avatarUrl.isNotBlank()) {
+                                        AsyncImage(
+                                            model = channel.avatarUrl,
+                                            contentDescription = channel.displayName,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
                                         )
-                                        if (channel.handle.isNotBlank()) {
-                                            Text(
-                                                text = channel.handle,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MonochromeColors.Silver
-                                            )
-                                        }
-                                    }
-                                    if (isCurrent) {
+                                    } else {
                                         Icon(
-                                            imageVector = Icons.Rounded.CheckCircle,
-                                            contentDescription = "Active channel",
+                                            imageVector = Icons.Rounded.AccountCircle,
+                                            contentDescription = null,
                                             tint = MonochromeColors.PureLight
                                         )
                                     }
                                 }
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = channel.displayName,
+                                        style = MaterialTheme.typography.titleSmall
+                                    )
+                                    if (channel.handle.isNotBlank()) {
+                                        Text(
+                                            text = channel.handle,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MonochromeColors.Silver
+                                        )
+                                    }
+                                }
+                                if (isCurrent) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = "Active channel",
+                                        tint = MonochromeColors.PureLight
+                                    )
+                                }
                             }
                         }
+
+                        MonochromeGlassPill(
+                            label = "Switch / Find All Channels (YouTube)",
+                            icon = Icons.Rounded.Refresh,
+                            onClick = onOpenYouTubeChannelSwitcher
+                        )
                     }
                 }
             }

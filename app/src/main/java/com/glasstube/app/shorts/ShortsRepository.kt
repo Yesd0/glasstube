@@ -2,10 +2,16 @@ package com.glasstube.app.shorts
 
 import android.net.Uri
 import com.glasstube.app.data.extractor.ChannelAvatarCache
+import com.glasstube.app.data.extractor.CodecSupportHelper
 import com.glasstube.app.data.extractor.HttpClientProvider
 import com.glasstube.app.data.extractor.OkHttpDownloader
 import com.glasstube.app.data.extractor.YoutubeRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
@@ -14,6 +20,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.schabi.newpipe.extractor.Page
 import org.schabi.newpipe.extractor.ServiceList
+import org.schabi.newpipe.extractor.channel.ChannelInfo
+import org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo
+import org.schabi.newpipe.extractor.channel.tabs.ChannelTabs
 import org.schabi.newpipe.extractor.search.SearchInfo
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
@@ -59,18 +68,30 @@ class ShortsRepository(
         queryIndex: Int = 0,
         page: Page? = null
     ): ShortsFeedBatch = withContext(Dispatchers.IO) {
-        val collected = mutableListOf<ShortItem>()
-
-        // 1. Try native YouTube /shorts seed + reel_watch_sequence on initial load
-        if (queryIndex == 0 && page == null) {
-            runCatching { fetchReelWatchSequenceSeed() }
-                .getOrDefault(emptyList())
-                .let { collected += it }
-        }
-
-        // 2. Load / paginate #shorts search queries for reliable infinite vertical feed
         youtubeRepository.ensureInitialized()
         val service = ServiceList.YouTube
+        val collected = mutableListOf<ShortItem>()
+
+        // 1. Fetch real vertical Shorts directly from rotating creators' ChannelTabs.SHORTS
+        val channelStart = (queryIndex * 2) % SHORTS_SEED_CHANNELS.size
+        val channelPair = listOf(
+            SHORTS_SEED_CHANNELS[channelStart],
+            SHORTS_SEED_CHANNELS[(channelStart + 1) % SHORTS_SEED_CHANNELS.size]
+        )
+        if (page == null) {
+            coroutineScope {
+                val gate = Semaphore(2)
+                channelPair.map { channelUrl ->
+                    async(Dispatchers.IO) {
+                        gate.withPermit {
+                            fetchChannelShortsTab(channelUrl)
+                        }
+                    }
+                }.awaitAll().flatten()
+            }.let { collected += it }
+        }
+
+        // 2. Also search YouTube "#shorts" and append short-form results
         val safeIdx = queryIndex % SHORTS_TOPICS.size
         val topic = SHORTS_TOPICS[safeIdx]
         val handler = service.searchQHFactory.fromQuery(topic, emptyList(), "")
@@ -90,31 +111,31 @@ class ShortsRepository(
             }
         }.getOrDefault(emptyList())
 
-        searchItems.filterIsInstance<StreamInfoItem>().forEach { item ->
+        val streamResults = searchItems.filterIsInstance<StreamInfoItem>()
+        val strictShorts = streamResults.filter { item ->
             val rawUrl = item.url.orEmpty()
-            val isShort = item.isShortFormContent ||
-                rawUrl.contains("/shorts/") ||
-                item.duration in 1L..75L
-            if (isShort) {
-                val id = extractVideoId(rawUrl)
-                if (!id.isNullOrBlank()) {
-                    val channelUrl = item.uploaderUrl.orEmpty()
-                    val rawAvatar = item.uploaderAvatars.maxByOrNull { it.height }?.url.orEmpty()
-                    if (rawAvatar.isNotBlank()) ChannelAvatarCache.put(channelUrl, rawAvatar)
-                    val thumb = item.thumbnails.maxByOrNull { it.height }?.url
-                        ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg"
-                    collected += ShortItem(
-                        videoId = id,
-                        watchUrl = "https://www.youtube.com/watch?v=$id",
-                        shortsUrl = "https://www.youtube.com/shorts/$id",
-                        title = item.name.orEmpty().ifBlank { "YouTube Short" },
-                        channelName = item.uploaderName.orEmpty().ifBlank { "Creator" },
-                        channelUrl = channelUrl,
-                        channelAvatarUrl = rawAvatar.ifBlank { ChannelAvatarCache.get(channelUrl) },
-                        thumbnailUrl = thumb
-                    )
-                }
-            }
+            item.isShortFormContent || rawUrl.contains("/shorts/") || item.duration in 1L..90L
+        }
+        val chosenResults = if (strictShorts.isNotEmpty()) {
+            strictShorts
+        } else {
+            streamResults.filter { it.duration in 1L..180L || it.duration <= 0L }.take(12)
+        }
+
+        chosenResults.forEach { item ->
+            mapStreamItemToShort(item, fallbackAvatar = "")?.let { collected += it }
+        }
+
+        // 3. Last-resort direct HTML ytInitialData scan of /shorts if still sparse
+        if (collected.isEmpty()) {
+            runCatching { fetchHtmlShortsSeed() }
+                .getOrDefault(emptyList())
+                .let { collected += it }
+        }
+
+        val finalList = collected.distinctBy { it.videoId }.shuffled()
+        if (finalList.isEmpty()) {
+            error("Unable to load YouTube Shorts right now. Tap Retry.")
         }
 
         if (nextPage == null) {
@@ -122,9 +143,57 @@ class ShortsRepository(
         }
 
         ShortsFeedBatch(
-            items = collected.distinctBy { it.videoId },
+            items = finalList,
             searchQueryIndex = nextQueryIdx,
             searchPage = nextPage
+        )
+    }
+
+    private fun fetchChannelShortsTab(channelUrl: String): List<ShortItem> {
+        return runCatching {
+            val service = ServiceList.YouTube
+            val channelInfo = ChannelInfo.getInfo(service, channelUrl)
+            val channelAvatar = channelInfo.avatars.maxByOrNull { it.height }?.url.orEmpty()
+            ChannelAvatarCache.put(channelInfo.url.ifBlank { channelUrl }, channelAvatar)
+            val shortsTab = channelInfo.tabs.orEmpty().firstOrNull { tab ->
+                tab.contentFilters.contains(ChannelTabs.SHORTS)
+            } ?: return@runCatching emptyList()
+
+            val tabInfo = ChannelTabInfo.getInfo(service, shortsTab)
+            tabInfo.relatedItems.orEmpty()
+                .filterIsInstance<StreamInfoItem>()
+                .take(12)
+                .mapNotNull { item ->
+                    mapStreamItemToShort(item, fallbackAvatar = channelAvatar, fallbackChannelName = channelInfo.name.orEmpty(), fallbackChannelUrl = channelInfo.url.ifBlank { channelUrl })
+                }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun mapStreamItemToShort(
+        item: StreamInfoItem,
+        fallbackAvatar: String,
+        fallbackChannelName: String = "",
+        fallbackChannelUrl: String = ""
+    ): ShortItem? {
+        val rawUrl = item.url.orEmpty()
+        val id = extractVideoId(rawUrl) ?: return null
+        val channelUrl = item.uploaderUrl.orEmpty().ifBlank { fallbackChannelUrl }
+        val rawAvatar = item.uploaderAvatars.maxByOrNull { it.height }?.url.orEmpty()
+        val avatar = rawAvatar.ifBlank { fallbackAvatar }.ifBlank { ChannelAvatarCache.get(channelUrl) }
+        if (avatar.isNotBlank() && channelUrl.isNotBlank()) {
+            ChannelAvatarCache.put(channelUrl, avatar)
+        }
+        val thumb = item.thumbnails.maxByOrNull { it.height }?.url
+            ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg"
+        return ShortItem(
+            videoId = id,
+            watchUrl = "https://www.youtube.com/watch?v=$id",
+            shortsUrl = "https://www.youtube.com/shorts/$id",
+            title = item.name.orEmpty().ifBlank { "YouTube Short" },
+            channelName = item.uploaderName.orEmpty().ifBlank { fallbackChannelName }.ifBlank { "Creator" },
+            channelUrl = channelUrl,
+            channelAvatarUrl = avatar,
+            thumbnailUrl = thumb
         )
     }
 
@@ -134,15 +203,14 @@ class ShortsRepository(
                 return@withContext Result.success(cached)
             }
 
-            // Strategy 1: Standalone iOS Innertube player request (muxed HLS / progressive MP4)
-            runCatching { resolveViaInnertubeIos(videoId) }
-                .getOrNull()
-                ?.let { resolved ->
+            // Primary: Proven NewPipe StreamInfo on canonical /watch?v= URL with hardware codec preference
+            runCatching { resolveViaNewPipeWatch(videoId) }
+                .onSuccess { resolved ->
                     streamCache[videoId] = resolved
                     return@withContext Result.success(resolved)
                 }
 
-            // Strategy 2: Standalone ANDROID_VR Innertube player request
+            // Fallback 1: ANDROID_VR Innertube client
             runCatching { resolveViaInnertubeVr(videoId) }
                 .getOrNull()
                 ?.let { resolved ->
@@ -150,15 +218,90 @@ class ShortsRepository(
                     return@withContext Result.success(resolved)
                 }
 
-            // Strategy 3: NewPipe StreamInfo fallback on canonical /watch?v= URL
-            runCatching { resolveViaNewPipeWatch(videoId) }
-                .onSuccess { resolved ->
+            // Fallback 2: IOS Innertube client
+            runCatching { resolveViaInnertubeIos(videoId) }
+                .getOrNull()
+                ?.let { resolved ->
                     streamCache[videoId] = resolved
+                    return@withContext Result.success(resolved)
                 }
+
+            Result.failure(IllegalStateException("Could not load stream for Short $videoId"))
         }
 
     fun invalidateCachedStream(videoId: String) {
         streamCache.remove(videoId)
+    }
+
+    private fun resolveViaNewPipeWatch(videoId: String): ShortStreamSource {
+        youtubeRepository.ensureInitialized()
+        val watchUrl = "https://www.youtube.com/watch?v=$videoId"
+        val info = StreamInfo.getInfo(ServiceList.YouTube, watchUrl)
+
+        val audioCandidate = info.audioStreams.orEmpty()
+            .filter { it.isUrl && it.content.isNotBlank() }
+            .sortedWith(
+                compareByDescending<org.schabi.newpipe.extractor.stream.AudioStream> {
+                    (it.format?.name ?: "").contains("M4A", ignoreCase = true)
+                }.thenByDescending { it.averageBitrate }
+            )
+            .firstOrNull()
+
+        val adaptiveCandidates = info.videoOnlyStreams.orEmpty()
+            .filter { it.isUrl && it.content.isNotBlank() }
+            .sortedWith(
+                compareByDescending<org.schabi.newpipe.extractor.stream.VideoStream> {
+                    CodecSupportHelper.codecPriority(it.codec.orEmpty())
+                }.thenByDescending {
+                    val h = it.resolution?.filter(Char::isDigit)?.toIntOrNull() ?: 0
+                    if (h in 1..1080) h else 0
+                }.thenByDescending { it.bitrate }
+            )
+
+        val chosenAdaptive = adaptiveCandidates.firstOrNull {
+            CodecSupportHelper.codecPriority(it.codec.orEmpty()) >= 200
+        } ?: adaptiveCandidates.firstOrNull()
+
+        if (chosenAdaptive != null && audioCandidate != null) {
+            return ShortStreamSource(
+                videoUrl = chosenAdaptive.content,
+                audioUrl = audioCandidate.content,
+                isHls = false,
+                userAgent = OkHttpDownloader.DEFAULT_USER_AGENT
+            )
+        }
+
+        val progressive = info.videoStreams.orEmpty()
+            .filter { it.isUrl && it.content.isNotBlank() }
+            .sortedWith(
+                compareByDescending<org.schabi.newpipe.extractor.stream.VideoStream> {
+                    (it.format?.name ?: "").contains("MP4", ignoreCase = true)
+                }.thenByDescending {
+                    it.resolution?.filter(Char::isDigit)?.toIntOrNull() ?: 0
+                }
+            )
+            .firstOrNull()
+
+        if (progressive != null) {
+            return ShortStreamSource(
+                videoUrl = progressive.content,
+                audioUrl = null,
+                isHls = false,
+                userAgent = OkHttpDownloader.DEFAULT_USER_AGENT
+            )
+        }
+
+        val hls = info.hlsUrl
+        if (!hls.isNullOrBlank()) {
+            return ShortStreamSource(
+                videoUrl = hls,
+                audioUrl = null,
+                isHls = true,
+                userAgent = OkHttpDownloader.DEFAULT_USER_AGENT
+            )
+        }
+
+        error("No playable Short stream found")
     }
 
     private fun resolveViaInnertubeIos(videoId: String): ShortStreamSource? {
@@ -246,7 +389,7 @@ class ShortsRepository(
                 val url = f.optString("url")
                 val mime = f.optString("mimeType")
                 val h = f.optInt("height", 0)
-                if (url.isNotBlank() && mime.contains("mp4") && h >= bestHeight) {
+                if (url.isNotBlank() && mime.contains("mp4") && !mime.contains("av01") && h >= bestHeight) {
                     bestHeight = h
                     bestMuxedUrl = url
                 }
@@ -258,7 +401,7 @@ class ShortsRepository(
 
         val adaptive = streamingData.optJSONArray("adaptiveFormats") ?: return null
         var bestVideoUrl = ""
-        var bestVideoHeight = -1
+        var bestVideoScore = -1
         var bestAudioUrl = ""
         var bestAudioBitrate = -1
         for (i in 0 until adaptive.length()) {
@@ -266,13 +409,15 @@ class ShortsRepository(
             val url = f.optString("url")
             if (url.isBlank()) continue
             val mime = f.optString("mimeType")
-            if (mime.startsWith("video/mp4") || (mime.startsWith("video/") && !mime.contains("av01"))) {
+            if (mime.startsWith("video/") && !mime.contains("av01")) {
                 val h = f.optInt("height", 0)
-                if (h in 1..1080 && h > bestVideoHeight) {
-                    bestVideoHeight = h
+                val codecBoost = if (mime.contains("avc1")) 10000 else if (mime.contains("vp9")) 5000 else 0
+                val score = if (h in 1..1080) codecBoost + h else -1
+                if (score > bestVideoScore) {
+                    bestVideoScore = score
                     bestVideoUrl = url
                 }
-            } else if (mime.startsWith("audio/mp4") || mime.startsWith("audio/")) {
+            } else if (mime.startsWith("audio/")) {
                 val br = f.optInt("bitrate", 0)
                 if (br > bestAudioBitrate) {
                     bestAudioBitrate = br
@@ -292,135 +437,44 @@ class ShortsRepository(
         return null
     }
 
-    private fun resolveViaNewPipeWatch(videoId: String): ShortStreamSource {
-        youtubeRepository.ensureInitialized()
-        val watchUrl = "https://www.youtube.com/watch?v=$videoId"
-        val info = StreamInfo.getInfo(ServiceList.YouTube, watchUrl)
-
-        val progressive = info.videoStreams.orEmpty()
-            .filter { it.isUrl && it.content.isNotBlank() }
-            .sortedByDescending { it.resolution?.filter(Char::isDigit)?.toIntOrNull() ?: 0 }
-        progressive.firstOrNull { (it.format?.name ?: "").contains("MP4", ignoreCase = true) }
-            ?.let { stream ->
-                return ShortStreamSource(
-                    videoUrl = stream.content,
-                    audioUrl = null,
-                    isHls = false,
-                    userAgent = OkHttpDownloader.DEFAULT_USER_AGENT
-                )
-            }
-
-        val videoOnly = info.videoOnlyStreams.orEmpty()
-            .filter { it.isUrl && it.content.isNotBlank() && !(it.codec ?: "").contains("av01", true) }
-            .sortedByDescending {
-                val h = it.resolution?.filter(Char::isDigit)?.toIntOrNull() ?: 0
-                if (h <= 1080) h else 0
-            }
-            .firstOrNull()
-        val bestAudio = info.audioStreams.orEmpty()
-            .filter { it.isUrl && it.content.isNotBlank() }
-            .sortedByDescending { it.averageBitrate }
-            .firstOrNull()
-
-        if (videoOnly != null) {
-            return ShortStreamSource(
-                videoUrl = videoOnly.content,
-                audioUrl = bestAudio?.content,
-                isHls = false,
-                userAgent = OkHttpDownloader.DEFAULT_USER_AGENT
-            )
-        }
-
-        val hls = info.hlsUrl
-        if (!hls.isNullOrBlank()) {
-            return ShortStreamSource(
-                videoUrl = hls,
-                audioUrl = null,
-                isHls = true,
-                userAgent = OkHttpDownloader.DEFAULT_USER_AGENT
-            )
-        }
-
-        error("No playable Short stream found")
-    }
-
-    private fun fetchReelWatchSequenceSeed(): List<ShortItem> {
+    private fun fetchHtmlShortsSeed(): List<ShortItem> {
         val req = Request.Builder()
             .url("https://www.youtube.com/shorts")
             .header("User-Agent", OkHttpDownloader.DEFAULT_USER_AGENT)
             .header("Accept-Language", "en-US,en;q=0.9")
             .build()
-        val finalUrl = client.newCall(req).execute().use { resp ->
-            val url = resp.request.url.toString()
-            resp.body?.close()
-            url
+        val (finalUrl, html) = client.newCall(req).execute().use { resp ->
+            val u = resp.request.url.toString()
+            val body = resp.body?.string().orEmpty()
+            u to body
         }
-        val firstId = extractVideoId(finalUrl) ?: return emptyList()
-
-        val seqReqBody = JSONObject()
-            .put("excludePrebuffer", true)
-            .put("sequenceParams", firstId)
-            .put(
-                "context",
-                JSONObject().put(
-                    "client",
-                    JSONObject()
-                        .put("clientName", "WEB")
-                        .put("clientVersion", "2.20250201.00.00")
-                        .put("hl", "en")
-                        .put("gl", "US")
-                )
-            )
-        val seqReq = Request.Builder()
-            .url("https://www.youtube.com/youtubei/v1/reel/reel_watch_sequence?prettyPrint=false")
-            .post(seqReqBody.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-            .header("User-Agent", OkHttpDownloader.DEFAULT_USER_AGENT)
-            .header("Content-Type", "application/json")
-            .build()
-
         val out = mutableListOf<ShortItem>()
-        val seqJson = client.newCall(seqReq).execute().use { resp ->
-            if (!resp.isSuccessful) return emptyList()
-            JSONObject(resp.body?.string().orEmpty())
+        extractVideoId(finalUrl)?.let { vid ->
+            out += ShortItem(
+                videoId = vid,
+                watchUrl = "https://www.youtube.com/watch?v=$vid",
+                shortsUrl = "https://www.youtube.com/shorts/$vid",
+                title = "YouTube Short",
+                channelName = "YouTube Shorts",
+                channelUrl = "",
+                channelAvatarUrl = "",
+                thumbnailUrl = "https://i.ytimg.com/vi/$vid/hqdefault.jpg"
+            )
         }
-        collectReelWatchItems(seqJson, out)
-        return out
-    }
-
-    private fun collectReelWatchItems(node: Any?, out: MutableList<ShortItem>) {
-        when (node) {
-            is JSONObject -> {
-                val ep = node.optJSONObject("reelWatchEndpoint")
-                if (ep != null) {
-                    val vid = ep.optString("videoId")
-                    if (vid.isNotBlank()) {
-                        val thumb = ep.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
-                            ?.let { arr -> if (arr.length() > 0) arr.optJSONObject(arr.length() - 1)?.optString("url") else null }
-                            .orEmpty()
-                            .ifBlank { "https://i.ytimg.com/vi/$vid/hqdefault.jpg" }
-                        out += ShortItem(
-                            videoId = vid,
-                            watchUrl = "https://www.youtube.com/watch?v=$vid",
-                            shortsUrl = "https://www.youtube.com/shorts/$vid",
-                            title = "YouTube Short",
-                            channelName = "YouTube Shorts",
-                            channelUrl = "",
-                            channelAvatarUrl = "",
-                            thumbnailUrl = thumb
-                        )
-                    }
-                }
-                val keys = node.keys()
-                while (keys.hasNext()) {
-                    collectReelWatchItems(node.opt(keys.next()), out)
-                }
-            }
-            is JSONArray -> {
-                for (i in 0 until node.length()) {
-                    collectReelWatchItems(node.opt(i), out)
-                }
-            }
+        Regex(""""videoId":"([A-Za-z0-9_-]{11})"""").findAll(html).take(15).forEach { m ->
+            val vid = m.groupValues[1]
+            out += ShortItem(
+                videoId = vid,
+                watchUrl = "https://www.youtube.com/watch?v=$vid",
+                shortsUrl = "https://www.youtube.com/shorts/$vid",
+                title = "YouTube Short",
+                channelName = "YouTube Shorts",
+                channelUrl = "",
+                channelAvatarUrl = "",
+                thumbnailUrl = "https://i.ytimg.com/vi/$vid/hqdefault.jpg"
+            )
         }
+        return out.distinctBy { it.videoId }
     }
 
     companion object {
@@ -429,13 +483,24 @@ class ShortsRepository(
         private const val VR_UA =
             "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
 
+        private val SHORTS_SEED_CHANNELS = listOf(
+            "https://www.youtube.com/@YouTube",
+            "https://www.youtube.com/@ZachKing",
+            "https://www.youtube.com/@MarkRober",
+            "https://www.youtube.com/@DanielLaBelle",
+            "https://www.youtube.com/@MKBHD",
+            "https://www.youtube.com/@kurzgesagt",
+            "https://www.youtube.com/@MrBeast",
+            "https://www.youtube.com/@Veritasium"
+        )
+
         private val SHORTS_TOPICS = listOf(
-            "youtube shorts trending",
-            "funny shorts viral",
-            "amazing shorts science tech",
-            "music shorts edit",
-            "gaming shorts clutch",
-            "cinematic shorts nature"
+            "#shorts",
+            "#shorts trending",
+            "#shorts science tech",
+            "#shorts music",
+            "#shorts gaming",
+            "#shorts amazing"
         )
 
         fun extractVideoId(url: String): String? {

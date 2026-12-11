@@ -12,6 +12,7 @@ import com.glasstube.app.data.account.YouTubeAccountInfo
 import com.glasstube.app.data.account.YouTubeChannelOption
 import com.glasstube.app.data.extractor.AudioStreamOption
 import com.glasstube.app.shorts.ShortItem
+import com.glasstube.app.ui.screens.YouTubeWebSheetMode
 import com.glasstube.app.data.extractor.ChannelDetails
 import com.glasstube.app.data.extractor.ChannelSearchItem
 import com.glasstube.app.data.extractor.VideoCommentItem
@@ -108,6 +109,7 @@ data class AccountUiState(
     val session: AccountSession = AccountSession(),
     val profiles: List<AccountSession> = emptyList(),
     val youtubeAccount: YouTubeAccountInfo = YouTubeAccountInfo(),
+    val youtubeWebMode: YouTubeWebSheetMode = YouTubeWebSheetMode.SIGN_IN,
     val isYouTubeSignInOpen: Boolean = false,
     val isConnectingYouTube: Boolean = false,
     val youtubeError: String? = null,
@@ -655,14 +657,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- Local Profile & Connected YouTube Web Account ---
     fun openAccountSheet() {
+        val currentYt = youtubeWebRepository.getCurrentAccount()
         _accountState.update {
             it.copy(
                 isOpen = true,
                 session = accountRepository.getCurrentSession(),
                 profiles = accountRepository.getAllProfiles(),
-                youtubeAccount = youtubeWebRepository.getCurrentAccount(),
+                youtubeAccount = currentYt,
                 statusMessage = null
             )
+        }
+        if (currentYt.isConnected && currentYt.availableChannels.size <= 1) {
+            viewModelScope.launch {
+                youtubeWebRepository.discoverChannelsIfNeeded()
+                _accountState.update {
+                    it.copy(youtubeAccount = youtubeWebRepository.getCurrentAccount())
+                }
+            }
         }
     }
 
@@ -673,6 +684,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun openYouTubeSignIn() {
         _accountState.update {
             it.copy(
+                youtubeWebMode = YouTubeWebSheetMode.SIGN_IN,
+                isYouTubeSignInOpen = true,
+                isConnectingYouTube = false,
+                youtubeError = null
+            )
+        }
+    }
+
+    fun openYouTubeChannelSwitcher() {
+        _accountState.update {
+            it.copy(
+                youtubeWebMode = YouTubeWebSheetMode.CHANNEL_SWITCHER,
                 isYouTubeSignInOpen = true,
                 isConnectingYouTube = false,
                 youtubeError = null
