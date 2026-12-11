@@ -19,6 +19,8 @@ import org.schabi.newpipe.extractor.channel.ChannelInfo
 import org.schabi.newpipe.extractor.channel.ChannelInfoItem
 import org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo
 import org.schabi.newpipe.extractor.channel.tabs.ChannelTabs
+import org.schabi.newpipe.extractor.comments.CommentsInfo
+import org.schabi.newpipe.extractor.comments.CommentsInfoItem
 import org.schabi.newpipe.extractor.kiosk.KioskInfo
 import org.schabi.newpipe.extractor.linkhandler.ListLinkHandler
 import org.schabi.newpipe.extractor.localization.ContentCountry
@@ -386,6 +388,28 @@ class YoutubeRepository(
             pastLiveStreams = pastLive
         )
     }
+
+    suspend fun fetchVideoComments(videoUrl: String): List<VideoCommentItem> =
+        withContext(Dispatchers.IO) {
+            ensureInitialized()
+            runCatching {
+                val info = CommentsInfo.getInfo(ServiceList.YouTube, videoUrl)
+                info.relatedItems.orEmpty()
+                    .filterIsInstance<CommentsInfoItem>()
+                    .take(40)
+                    .map { item ->
+                        VideoCommentItem(
+                            id = item.commentId.orEmpty().ifBlank { "${item.uploaderName}_${item.commentText?.content.hashCode()}" },
+                            authorName = item.uploaderName.orEmpty().ifBlank { "User" },
+                            authorAvatarUrl = bestImageUrl(item.uploaderAvatars),
+                            text = item.commentText?.content.orEmpty(),
+                            publishedText = item.textualUploadDate.orEmpty(),
+                            likeCount = item.likeCount
+                        )
+                    }
+                    .filter { it.text.isNotBlank() }
+            }.getOrDefault(emptyList())
+        }
 
     suspend fun fetchSubscriptionsFeed(
         subscriptions: List<SubscriptionEntity>

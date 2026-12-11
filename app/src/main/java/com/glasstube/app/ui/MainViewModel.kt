@@ -5,9 +5,13 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.glasstube.app.GlassTubeApplication
 import com.glasstube.app.data.account.AccountSession
+import com.glasstube.app.data.account.LiveChatMessage
+import com.glasstube.app.data.account.WebActionResult
+import com.glasstube.app.data.account.YouTubeAccountInfo
 import com.glasstube.app.data.extractor.AudioStreamOption
 import com.glasstube.app.data.extractor.ChannelDetails
 import com.glasstube.app.data.extractor.ChannelSearchItem
+import com.glasstube.app.data.extractor.VideoCommentItem
 import com.glasstube.app.data.extractor.VideoDetails
 import com.glasstube.app.data.extractor.VideoItem
 import com.glasstube.app.data.extractor.VideoStreamOption
@@ -26,8 +30,11 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.schabi.newpipe.extractor.Page
 import java.util.UUID
@@ -85,6 +92,32 @@ data class AccountUiState(
     val isOpen: Boolean = false,
     val session: AccountSession = AccountSession(),
     val profiles: List<AccountSession> = emptyList(),
+    val youtubeAccount: YouTubeAccountInfo = YouTubeAccountInfo(),
+    val isYouTubeSignInOpen: Boolean = false,
+    val isConnectingYouTube: Boolean = false,
+    val youtubeError: String? = null,
+    val statusMessage: String? = null
+)
+
+data class LiveChatUiState(
+    val videoUrl: String = "",
+    val isAvailable: Boolean = false,
+    val isLoading: Boolean = false,
+    val isSending: Boolean = false,
+    val isExpanded: Boolean = false,
+    val isReplay: Boolean = false,
+    val messages: List<LiveChatMessage> = emptyList(),
+    val nextContinuation: String? = null,
+    val sendParams: String? = null,
+    val statusMessage: String? = null
+)
+
+data class CommentsUiState(
+    val videoUrl: String = "",
+    val isLoading: Boolean = false,
+    val isPosting: Boolean = false,
+    val isExpanded: Boolean = false,
+    val comments: List<VideoCommentItem> = emptyList(),
     val statusMessage: String? = null
 )
 
@@ -97,6 +130,7 @@ data class SubscriptionsUiState(
 data class ChannelUiState(
     val isOpen: Boolean = false,
     val isLoading: Boolean = false,
+    val isOwnChannel: Boolean = false,
     val details: ChannelDetails? = null,
     val errorMessage: String? = null
 )
@@ -110,6 +144,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as GlassTubeApplication
     private val repository = app.youtubeRepository
     private val accountRepository = app.accountRepository
+    private val youtubeWebRepository = app.youtubeWebRepository
     private val settingsRepository = app.appSettingsRepository
     private val database = app.database
     val playerManager = app.playerManager
@@ -129,10 +164,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _accountState = MutableStateFlow(
         AccountUiState(
             session = accountRepository.getCurrentSession(),
-            profiles = accountRepository.getAllProfiles()
+            profiles = accountRepository.getAllProfiles(),
+            youtubeAccount = youtubeWebRepository.getCurrentAccount()
         )
     )
     val accountState: StateFlow<AccountUiState> = _accountState.asStateFlow()
+
+    private val _likedVideoUrls = MutableStateFlow<Set<String>>(emptySet())
+    val likedVideoUrls: StateFlow<Set<String>> = _likedVideoUrls.asStateFlow()
+
+    private val _liveChatState = MutableStateFlow(LiveChatUiState())
+    val liveChatState: StateFlow<LiveChatUiState> = _liveChatState.asStateFlow()
+
+    private val _commentsState = MutableStateFlow(CommentsUiState())
+    val commentsState: StateFlow<CommentsUiState> = _commentsState.asStateFlow()
 
     private val _subscriptionsFeedState = MutableStateFlow(SubscriptionsUiState())
     val subscriptionsFeedState: StateFlow<SubscriptionsUiState> = _subscriptionsFeedState.asStateFlow()
@@ -178,6 +223,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var suggestionsJob: Job? = null
     private var homeLoadJob: Job? = null
+    private var liveChatPollJob: Job? = null
+    private var commentsLoadJob: Job? = null
     private var lastSeedSignature: String? = null
 
     init {
@@ -195,6 +242,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             subscriptions.collect { subs ->
                 refreshSubscriptionsFeed(subs)
             }
+        }
+
+        viewModelScope.launch {
+            youtubeWebRepository.accountInfo.collect { info ->
+                _accountState.update { it.copy(youtubeAccount = info) }
+            }
+        }
+
+        viewModelScope.launch {
+            playerManager.uiState
+                .map { it.activeVideo?.url.orEmpty() to (it.activeVideo?.isLive == true) }
+                .distinctUntilChanged()
+                .collect { (videoUrl, isLive) ->
+                    liveChatPollJob?.cancel()
+                    commentsLoadJob?.cancel()
+                    if (videoUrl.isBlank()) {
+                        _liveChatState.value = LiveChatUiState()
+                        _commentsState.value = CommentsUiState()
+                    } else {
+                        _liveChatState.value = LiveChatUiState(videoUrl = videoUrl, isExpanded = isLive)
+                        _commentsState.value = CommentsUiState(videoUrl = videoUrl, isExpanded = false)
+                        if (isLive) {
+                            startLiveChatPolling(videoUrl)
+                        }
+                    }
+                }
         }
 
         viewModelScope.launch {
@@ -492,13 +565,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // --- Local Profile Accounts (On-Device Only) ---
+    // --- Local Profile & Connected YouTube Web Account ---
     fun openAccountSheet() {
         _accountState.update {
             it.copy(
                 isOpen = true,
                 session = accountRepository.getCurrentSession(),
                 profiles = accountRepository.getAllProfiles(),
+                youtubeAccount = youtubeWebRepository.getCurrentAccount(),
                 statusMessage = null
             )
         }
@@ -506,6 +580,176 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun closeAccountSheet() {
         _accountState.update { it.copy(isOpen = false, statusMessage = null) }
+    }
+
+    fun openYouTubeSignIn() {
+        _accountState.update {
+            it.copy(
+                isYouTubeSignInOpen = true,
+                isConnectingYouTube = false,
+                youtubeError = null
+            )
+        }
+    }
+
+    fun closeYouTubeSignIn() {
+        _accountState.update {
+            it.copy(
+                isYouTubeSignInOpen = false,
+                isConnectingYouTube = false,
+                youtubeError = null
+            )
+        }
+    }
+
+    fun onYouTubeCookiesCaptured(cookieHeader: String) {
+        viewModelScope.launch {
+            _accountState.update {
+                it.copy(isConnectingYouTube = true, youtubeError = null)
+            }
+            val result = youtubeWebRepository.saveCookiesAndFetchAccount(cookieHeader)
+            result.onSuccess { ytInfo ->
+                val cleanHandle = ytInfo.handle.removePrefix("@").ifBlank {
+                    ytInfo.displayName.lowercase().replace(Regex("[^a-z0-9._]"), "")
+                }
+                val updatedProfile = accountRepository.updateActiveProfile(
+                    displayName = ytInfo.displayName.ifBlank { accountRepository.getCurrentSession().displayName },
+                    username = cleanHandle.ifBlank { accountRepository.getCurrentSession().username },
+                    avatarUrl = ytInfo.avatarUrl.ifBlank { accountRepository.getCurrentSession().avatarUrl }
+                )
+
+                val syncedSubCount = syncWebSubscriptionsToRoom()
+
+                // Auto-close WebView and report ready status
+                _accountState.update {
+                    it.copy(
+                        session = updatedProfile,
+                        profiles = accountRepository.getAllProfiles(),
+                        youtubeAccount = ytInfo,
+                        isYouTubeSignInOpen = false,
+                        isConnectingYouTube = false,
+                        youtubeError = null,
+                        statusMessage = if (syncedSubCount > 0) {
+                            "Connected as ${ytInfo.displayName} • Synced $syncedSubCount subscriptions."
+                        } else {
+                            "Connected to YouTube as ${ytInfo.displayName}."
+                        }
+                    )
+                }
+            }.onFailure { err ->
+                _accountState.update {
+                    it.copy(
+                        isConnectingYouTube = false,
+                        youtubeError = err.localizedMessage ?: "Failed to connect YouTube session. Tap Connect after signing in."
+                    )
+                }
+            }
+        }
+    }
+
+    fun syncYouTubeNow() {
+        viewModelScope.launch {
+            _accountState.update { it.copy(isConnectingYouTube = true, statusMessage = "Syncing YouTube account...") }
+            val infoResult = youtubeWebRepository.refreshAccountInfo()
+            val subCount = syncWebSubscriptionsToRoom()
+            infoResult.onSuccess { ytInfo ->
+                _accountState.update {
+                    it.copy(
+                        youtubeAccount = ytInfo,
+                        isConnectingYouTube = false,
+                        statusMessage = "Synced ${ytInfo.displayName} • $subCount channels refreshed."
+                    )
+                }
+            }.onFailure {
+                _accountState.update {
+                    it.copy(
+                        isConnectingYouTube = false,
+                        statusMessage = "YouTube session expired. Please sign in again."
+                    )
+                }
+            }
+        }
+    }
+
+    fun disconnectYouTubeAccount() {
+        viewModelScope.launch {
+            youtubeWebRepository.disconnect()
+            _accountState.update {
+                it.copy(
+                    youtubeAccount = YouTubeAccountInfo(),
+                    statusMessage = "Disconnected YouTube account. Local profile remains active."
+                )
+            }
+        }
+    }
+
+    private suspend fun syncWebSubscriptionsToRoom(): Int {
+        val subs = youtubeWebRepository.fetchWebSubscriptions().getOrDefault(emptyList())
+        subs.forEach { entry ->
+            database.subscriptionDao().upsert(
+                SubscriptionEntity(
+                    channelUrl = entry.channelUrl,
+                    channelName = entry.channelName,
+                    avatarUrl = entry.avatarUrl,
+                    subscriberCount = entry.subscriberCount
+                )
+            )
+        }
+        return subs.size
+    }
+
+    fun openYourChannel() {
+        val yt = youtubeWebRepository.getCurrentAccount()
+        val session = accountRepository.getCurrentSession()
+        closeAccountSheet()
+        if (yt.isConnected && yt.channelUrl.isNotBlank()) {
+            viewModelScope.launch {
+                _channelState.value = ChannelUiState(isOpen = true, isLoading = true, isOwnChannel = true)
+                runCatching {
+                    repository.fetchChannelDetails(yt.channelUrl)
+                }.onSuccess { details ->
+                    _channelState.value = ChannelUiState(
+                        isOpen = true,
+                        isLoading = false,
+                        isOwnChannel = true,
+                        details = details.copy(
+                            name = details.name.ifBlank { yt.displayName },
+                            avatarUrl = details.avatarUrl.ifBlank { yt.avatarUrl }
+                        )
+                    )
+                }.onFailure {
+                    _channelState.value = ChannelUiState(
+                        isOpen = true,
+                        isLoading = false,
+                        isOwnChannel = true,
+                        details = ChannelDetails(
+                            name = yt.displayName.ifBlank { session.displayName },
+                            url = yt.channelUrl,
+                            avatarUrl = yt.avatarUrl.ifBlank { session.avatarUrl },
+                            bannerUrl = "",
+                            subscriberCount = -1L,
+                            description = yt.handle.ifBlank { "Your YouTube Channel • Playlists & Watch History" },
+                            videos = emptyList()
+                        )
+                    )
+                }
+            }
+        } else {
+            _channelState.value = ChannelUiState(
+                isOpen = true,
+                isLoading = false,
+                isOwnChannel = true,
+                details = ChannelDetails(
+                    name = session.displayName.ifBlank { "Your Channel" },
+                    url = yt.channelUrl,
+                    avatarUrl = session.avatarUrl,
+                    bannerUrl = "",
+                    subscriberCount = -1L,
+                    description = "@${session.username} • Personal Playlists & History",
+                    videos = emptyList()
+                )
+            )
+        }
     }
 
     fun updateLocalProfile(displayName: String, username: String, avatarUrl: String) {
@@ -698,15 +942,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun openChannel(channelUrl: String) {
         if (channelUrl.isBlank()) return
         viewModelScope.launch {
-            _channelState.value = ChannelUiState(isOpen = true, isLoading = true)
+            _channelState.value = ChannelUiState(isOpen = true, isLoading = true, isOwnChannel = false)
             runCatching {
                 repository.fetchChannelDetails(channelUrl)
             }.onSuccess { details ->
-                _channelState.value = ChannelUiState(isOpen = true, isLoading = false, details = details)
+                _channelState.value = ChannelUiState(isOpen = true, isLoading = false, isOwnChannel = false, details = details)
             }.onFailure { err ->
                 _channelState.value = ChannelUiState(
                     isOpen = true,
                     isLoading = false,
+                    isOwnChannel = false,
                     errorMessage = err.localizedMessage ?: "Failed to open channel"
                 )
             }
@@ -737,6 +982,191 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         subscriberCount = subscriberCount
                     )
                 )
+            }
+            if (youtubeWebRepository.hasValidAuthCookies()) {
+                youtubeWebRepository.setSubscriptionStatus(
+                    channelUrlOrId = channelUrl,
+                    subscribe = !isCurrentlySubscribed
+                )
+            }
+        }
+    }
+
+    fun toggleLikeVideo(videoUrl: String) {
+        if (videoUrl.isBlank()) return
+        if (!youtubeWebRepository.hasValidAuthCookies()) {
+            openYouTubeSignIn()
+            return
+        }
+        val wasLiked = videoUrl in _likedVideoUrls.value
+        val nextLiked = !wasLiked
+        _likedVideoUrls.update { set -> if (nextLiked) set + videoUrl else set - videoUrl }
+        viewModelScope.launch {
+            val res = youtubeWebRepository.setLikeStatus(videoUrl, nextLiked)
+            if (res is WebActionResult.Error) {
+                _likedVideoUrls.update { set -> if (wasLiked) set + videoUrl else set - videoUrl }
+                if (res.needsAuth) openYouTubeSignIn()
+            }
+        }
+    }
+
+    // --- Live Chat & Comments ---
+    fun setLiveChatExpanded(expanded: Boolean) {
+        val url = _liveChatState.value.videoUrl
+        _liveChatState.update { it.copy(isExpanded = expanded, statusMessage = null) }
+        if (expanded && url.isNotBlank() && _liveChatState.value.messages.isEmpty()) {
+            startLiveChatPolling(url)
+        }
+    }
+
+    private fun startLiveChatPolling(videoUrl: String) {
+        liveChatPollJob?.cancel()
+        liveChatPollJob = viewModelScope.launch {
+            _liveChatState.update { it.copy(isLoading = true, statusMessage = null) }
+            var continuation: String? = null
+            var isReplay = false
+            while (isActive && _liveChatState.value.videoUrl == videoUrl) {
+                val pageResult = youtubeWebRepository.fetchLiveChatPage(
+                    videoUrl = videoUrl,
+                    continuation = continuation,
+                    isReplayHint = isReplay
+                )
+                val page = pageResult.getOrNull()
+                if (page == null || !page.isAvailable) {
+                    _liveChatState.update {
+                        it.copy(
+                            isLoading = false,
+                            isAvailable = it.messages.isNotEmpty(),
+                            statusMessage = if (it.messages.isEmpty()) "Live chat is unavailable for this stream." else null
+                        )
+                    }
+                    break
+                }
+                continuation = page.continuation
+                isReplay = page.isReplay
+                _liveChatState.update { current ->
+                    val existingIds = current.messages.asSequence().map { m -> m.id }.toHashSet()
+                    val fresh = page.messages.filter { m -> m.id !in existingIds }
+                    current.copy(
+                        isAvailable = true,
+                        isLoading = false,
+                        isReplay = page.isReplay,
+                        messages = (current.messages + fresh).takeLast(120),
+                        nextContinuation = page.continuation,
+                        sendParams = page.sendParams ?: current.sendParams
+                    )
+                }
+                if (continuation.isNullOrBlank()) break
+                delay(page.timeoutMs)
+            }
+        }
+    }
+
+    fun sendLiveChatMessage(text: String) {
+        val trimmed = text.trim()
+        if (trimmed.isBlank()) return
+        if (!youtubeWebRepository.hasValidAuthCookies()) {
+            openYouTubeSignIn()
+            return
+        }
+        val state = _liveChatState.value
+        val videoUrl = state.videoUrl.ifBlank { return }
+        viewModelScope.launch {
+            _liveChatState.update { it.copy(isSending = true, statusMessage = null) }
+            val result = youtubeWebRepository.sendLiveChatMessage(
+                videoUrl = videoUrl,
+                messageText = trimmed,
+                sendParamsHint = state.sendParams
+            )
+            when (result) {
+                is WebActionResult.Success -> {
+                    val yt = youtubeWebRepository.getCurrentAccount()
+                    val localSession = accountRepository.getCurrentSession()
+                    val localMsg = LiveChatMessage(
+                        id = "local_${System.currentTimeMillis()}",
+                        authorName = yt.displayName.ifBlank { localSession.displayName },
+                        authorAvatarUrl = yt.avatarUrl.ifBlank { localSession.avatarUrl },
+                        messageText = trimmed,
+                        timestampText = "Now"
+                    )
+                    _liveChatState.update {
+                        it.copy(
+                            isSending = false,
+                            messages = (it.messages + localMsg).takeLast(120),
+                            statusMessage = null
+                        )
+                    }
+                }
+                is WebActionResult.Error -> {
+                    _liveChatState.update {
+                        it.copy(isSending = false, statusMessage = result.message)
+                    }
+                    if (result.needsAuth) openYouTubeSignIn()
+                }
+            }
+        }
+    }
+
+    fun setCommentsExpanded(expanded: Boolean) {
+        _commentsState.update { it.copy(isExpanded = expanded, statusMessage = null) }
+        val current = _commentsState.value
+        if (expanded && current.videoUrl.isNotBlank() && current.comments.isEmpty() && !current.isLoading) {
+            loadVideoComments(current.videoUrl)
+        }
+    }
+
+    private fun loadVideoComments(videoUrl: String) {
+        commentsLoadJob?.cancel()
+        commentsLoadJob = viewModelScope.launch {
+            _commentsState.update { it.copy(isLoading = true, statusMessage = null) }
+            val loaded = repository.fetchVideoComments(videoUrl)
+            _commentsState.update { current ->
+                if (current.videoUrl == videoUrl) {
+                    current.copy(
+                        isLoading = false,
+                        comments = loaded,
+                        statusMessage = if (loaded.isEmpty()) "No comments found or comments disabled." else null
+                    )
+                } else {
+                    current
+                }
+            }
+        }
+    }
+
+    fun postComment(text: String) {
+        val trimmed = text.trim()
+        if (trimmed.isBlank()) return
+        if (!youtubeWebRepository.hasValidAuthCookies()) {
+            openYouTubeSignIn()
+            return
+        }
+        val videoUrl = _commentsState.value.videoUrl.ifBlank { return }
+        viewModelScope.launch {
+            _commentsState.update { it.copy(isPosting = true, statusMessage = null) }
+            when (val res = youtubeWebRepository.postVideoComment(videoUrl, trimmed)) {
+                is WebActionResult.Success -> {
+                    val yt = youtubeWebRepository.getCurrentAccount()
+                    val localSession = accountRepository.getCurrentSession()
+                    val posted = VideoCommentItem(
+                        id = "posted_${System.currentTimeMillis()}",
+                        authorName = yt.displayName.ifBlank { localSession.displayName },
+                        authorAvatarUrl = yt.avatarUrl.ifBlank { localSession.avatarUrl },
+                        text = trimmed,
+                        publishedText = "Just now"
+                    )
+                    _commentsState.update {
+                        it.copy(
+                            isPosting = false,
+                            comments = listOf(posted) + it.comments,
+                            statusMessage = "Comment posted to YouTube."
+                        )
+                    }
+                }
+                is WebActionResult.Error -> {
+                    _commentsState.update { it.copy(isPosting = false, statusMessage = res.message) }
+                    if (res.needsAuth) openYouTubeSignIn()
+                }
             }
         }
     }

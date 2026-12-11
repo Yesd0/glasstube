@@ -2,6 +2,7 @@ package com.glasstube.app.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,6 +29,8 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -49,6 +52,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.glasstube.app.data.extractor.VideoItem
+import com.glasstube.app.data.local.PlaylistEntity
+import com.glasstube.app.data.local.WatchHistoryEntity
 import com.glasstube.app.ui.ChannelUiState
 import com.glasstube.app.ui.components.VideoFeedCard
 import com.glasstube.app.ui.theme.AmbientMonochromeBackdrop
@@ -70,6 +75,9 @@ private enum class ChannelFilterTab(val label: String) {
 fun ChannelSheet(
     state: ChannelUiState,
     isSubscribed: Boolean,
+    playlists: List<PlaylistEntity> = emptyList(),
+    watchHistory: List<WatchHistoryEntity> = emptyList(),
+    onOpenPlaylist: (PlaylistEntity) -> Unit = {},
     onToggleSubscribe: (channelUrl: String, name: String, avatar: String, subs: Long) -> Unit,
     onVideoClick: (String) -> Unit,
     onSaveToPlaylist: (VideoItem) -> Unit,
@@ -97,7 +105,7 @@ fun ChannelSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = state.details?.name ?: "Channel",
+                    text = if (state.isOwnChannel) "Your Channel" else (state.details?.name ?: "Channel"),
                     style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -176,16 +184,30 @@ fun ChannelSheet(
                                                 .padding(16.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            AsyncImage(
-                                                model = channel.avatarUrl,
-                                                contentDescription = channel.name,
-                                                contentScale = ContentScale.Crop,
+                                            Box(
                                                 modifier = Modifier
                                                     .size(58.dp)
                                                     .clip(CircleShape)
                                                     .background(MonochromeColors.Smoke)
-                                                    .border(1.dp, MonochromeColors.SpecularBright, CircleShape)
-                                            )
+                                                    .border(1.dp, MonochromeColors.SpecularBright, CircleShape),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                if (channel.avatarUrl.isNotBlank()) {
+                                                    AsyncImage(
+                                                        model = channel.avatarUrl,
+                                                        contentDescription = channel.name,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize()
+                                                    )
+                                                } else {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Person,
+                                                        contentDescription = channel.name,
+                                                        tint = MonochromeColors.PureLight,
+                                                        modifier = Modifier.size(28.dp)
+                                                    )
+                                                }
+                                            }
                                             Spacer(modifier = Modifier.width(12.dp))
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(
@@ -200,21 +222,35 @@ fun ChannelSheet(
                                                         ),
                                                         style = MaterialTheme.typography.bodyMedium
                                                     )
-                                                }
-                                            }
-                                            MonochromeGlassPill(
-                                                label = if (isSubscribed) "Subscribed" else "Subscribe",
-                                                icon = if (isSubscribed) Icons.Rounded.Check else Icons.Rounded.Add,
-                                                selected = isSubscribed,
-                                                onClick = {
-                                                    onToggleSubscribe(
-                                                        channel.url,
-                                                        channel.name,
-                                                        channel.avatarUrl,
-                                                        channel.subscriberCount
+                                                } else if (state.isOwnChannel) {
+                                                    Text(
+                                                        text = "Your YouTube Channel",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MonochromeColors.Silver
                                                     )
                                                 }
-                                            )
+                                            }
+                                            if (state.isOwnChannel) {
+                                                MonochromeGlassPill(
+                                                    label = "Your Channel",
+                                                    selected = true,
+                                                    onClick = {}
+                                                )
+                                            } else {
+                                                MonochromeGlassPill(
+                                                    label = if (isSubscribed) "Subscribed" else "Subscribe",
+                                                    icon = if (isSubscribed) Icons.Rounded.Check else Icons.Rounded.Add,
+                                                    selected = isSubscribed,
+                                                    onClick = {
+                                                        onToggleSubscribe(
+                                                            channel.url,
+                                                            channel.name,
+                                                            channel.avatarUrl,
+                                                            channel.subscriberCount
+                                                        )
+                                                    }
+                                                )
+                                            }
                                         }
 
                                         if (channel.description.isNotBlank()) {
@@ -288,14 +324,98 @@ fun ChannelSheet(
                         } else {
                             // Big YouTube-style rectangular thumbnails for all channel videos & live streams
                             items(displayedVideos, key = { "${activeTab.name}_${it.url}" }) { video ->
+                                    VideoFeedCard(
+                                        video = video,
+                                        onClick = {
+                                            onClose()
+                                            onVideoClick(video.url)
+                                        },
+                                        onChannelClick = {},
+                                        onSaveToPlaylist = { onSaveToPlaylist(video) }
+                                    )
+                                }
+                            }
+
+                        if (state.isOwnChannel && playlists.isNotEmpty()) {
+                            item(key = "own_channel_playlists_header") {
+                                Text(
+                                    text = "Your Playlists (${playlists.size})",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                                )
+                            }
+                            items(playlists, key = { "own_pl_${it.id}" }) { playlist ->
+                                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                                    FrostedGlassCard(
+                                        shape = RoundedCornerShape(16.dp),
+                                        onClick = {
+                                            onClose()
+                                            onOpenPlaylist(playlist)
+                                        }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(14.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PlaylistPlay,
+                                                contentDescription = null,
+                                                tint = MonochromeColors.PureLight
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = playlist.name,
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                if (playlist.description.isNotBlank()) {
+                                                    Text(
+                                                        text = playlist.description,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MonochromeColors.Silver,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (state.isOwnChannel && watchHistory.isNotEmpty()) {
+                            item(key = "own_channel_history_header") {
+                                Text(
+                                    text = "Recently Watched",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                                )
+                            }
+                            items(watchHistory.take(10), key = { "own_hist_${it.videoUrl}" }) { item ->
                                 VideoFeedCard(
-                                    video = video,
+                                    video = VideoItem(
+                                        url = item.videoUrl,
+                                        title = item.title,
+                                        channelName = item.channelName,
+                                        channelUrl = "",
+                                        thumbnailUrl = item.thumbnailUrl,
+                                        channelAvatarUrl = "",
+                                        durationSeconds = item.durationMs / 1000L,
+                                        viewCount = -1L,
+                                        uploadedText = "History",
+                                        isLive = false
+                                    ),
                                     onClick = {
                                         onClose()
-                                        onVideoClick(video.url)
+                                        onVideoClick(item.videoUrl)
                                     },
                                     onChannelClick = {},
-                                    onSaveToPlaylist = { onSaveToPlaylist(video) }
+                                    onSaveToPlaylist = {}
                                 )
                             }
                         }

@@ -26,11 +26,17 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Login
+import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -66,6 +72,10 @@ import java.io.File
 @Composable
 fun AccountSheet(
     state: AccountUiState,
+    onOpenYouTubeSignIn: () -> Unit,
+    onSyncYouTube: () -> Unit,
+    onDisconnectYouTube: () -> Unit,
+    onOpenYourChannel: () -> Unit,
     onUpdateProfile: (String, String, String) -> Unit,
     onCreateProfile: (String, String, String) -> Unit,
     onSwitchProfile: (String) -> Unit,
@@ -137,7 +147,7 @@ fun AccountSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Local Account",
+                    text = "Account",
                     style = MaterialTheme.typography.headlineSmall
                 )
                 Row(
@@ -175,6 +185,106 @@ fun AccountSheet(
                         style = MaterialTheme.typography.bodyMedium.copy(color = MonochromeColors.PureLight),
                         modifier = Modifier.padding(14.dp)
                     )
+                }
+            }
+
+            // Connected YouTube Account Card (WebView Cookie Sign-In)
+            FrostedGlassCard(modifier = Modifier.fillMaxWidth()) {
+                val yt = state.youtubeAccount
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(CircleShape)
+                                .background(MonochromeColors.Graphite)
+                                .border(1.dp, MonochromeColors.SpecularBright, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (yt.isConnected && yt.avatarUrl.isNotBlank()) {
+                                AsyncImage(
+                                    model = yt.avatarUrl,
+                                    contentDescription = yt.displayName,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.AccountCircle,
+                                    contentDescription = null,
+                                    tint = MonochromeColors.PureLight,
+                                    modifier = Modifier.size(30.dp)
+                                )
+                            }
+                        }
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = if (yt.isConnected) yt.displayName.ifBlank { "YouTube Connected" } else "YouTube Account",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                if (yt.isConnected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = "Connected",
+                                        tint = MonochromeColors.PureLight,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = if (yt.isConnected) {
+                                    "${yt.handle.ifBlank { "Signed in" }} • Likes, Subs & Live Chat synced"
+                                } else {
+                                    "Sign in inside PixcleTube to sync subscriptions, like videos, open Your Channel, and chat live."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MonochromeColors.Silver
+                            )
+                        }
+                    }
+
+                    if (!yt.isConnected) {
+                        MonochromeGlassPill(
+                            label = "Sign in with YouTube",
+                            icon = Icons.Rounded.Login,
+                            selected = true,
+                            onClick = onOpenYouTubeSignIn
+                        )
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            MonochromeGlassPill(
+                                label = "Your Channel",
+                                icon = Icons.Rounded.Tv,
+                                selected = true,
+                                onClick = onOpenYourChannel
+                            )
+                            MonochromeGlassPill(
+                                label = if (state.isConnectingYouTube) "Syncing..." else "Sync",
+                                icon = Icons.Rounded.Refresh,
+                                onClick = { if (!state.isConnectingYouTube) onSyncYouTube() }
+                            )
+                            MonochromeGlassPill(
+                                label = "Sign out",
+                                icon = Icons.Rounded.Logout,
+                                onClick = onDisconnectYouTube
+                            )
+                        }
+                    }
                 }
             }
 

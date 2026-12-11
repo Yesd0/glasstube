@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -71,6 +72,7 @@ import com.glasstube.app.util.Formatters
 @Composable
 fun LibraryScreen(
     session: AccountSession,
+    isYouTubeConnected: Boolean = false,
     downloads: List<DownloadEntity>,
     history: List<WatchHistoryEntity>,
     playlists: List<PlaylistEntity>,
@@ -78,6 +80,7 @@ fun LibraryScreen(
     topContentPadding: Dp,
     bottomContentPadding: Dp,
     onOpenAccount: () -> Unit,
+    onOpenYourChannel: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onOpenPlaylist: (PlaylistEntity) -> Unit,
     onOpenCreatePlaylist: () -> Unit,
@@ -161,7 +164,11 @@ fun LibraryScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "@${session.username} • Local Profile",
+                            text = if (isYouTubeConnected) {
+                                "@${session.username} • YouTube Connected"
+                            } else {
+                                "@${session.username} • Local Profile"
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -170,6 +177,12 @@ fun LibraryScreen(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MonochromeGlassPill(
+                        label = "View Channel",
+                        icon = Icons.Rounded.Tv,
+                        selected = isYouTubeConnected,
+                        onClick = onOpenYourChannel
+                    )
                     MonochromeGlassPill(
                         label = "Account",
                         icon = Icons.Rounded.Person,

@@ -36,20 +36,26 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Login
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
@@ -58,6 +64,7 @@ import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.ZoomIn
@@ -86,6 +93,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -105,11 +113,15 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import com.glasstube.app.R
+import com.glasstube.app.data.account.LiveChatMessage
 import com.glasstube.app.data.extractor.AudioStreamOption
+import com.glasstube.app.data.extractor.VideoCommentItem
 import com.glasstube.app.data.extractor.VideoDetails
 import com.glasstube.app.data.extractor.VideoItem
 import com.glasstube.app.data.extractor.VideoStreamOption
 import com.glasstube.app.player.PlayerUiState
+import com.glasstube.app.ui.CommentsUiState
+import com.glasstube.app.ui.LiveChatUiState
 import com.glasstube.app.ui.components.VideoFeedCard
 import com.glasstube.app.ui.theme.AmbientMonochromeBackdrop
 import com.glasstube.app.ui.theme.FrostedGlassCard
@@ -293,6 +305,10 @@ fun ExpandedPlayerScreen(
     state: PlayerUiState,
     player: Player?,
     isSubscribed: Boolean,
+    isLiked: Boolean = false,
+    isYouTubeConnected: Boolean = false,
+    liveChatState: LiveChatUiState = LiveChatUiState(),
+    commentsState: CommentsUiState = CommentsUiState(),
     skipSeconds: Int = 10,
     onMinimize: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -306,6 +322,12 @@ fun ExpandedPlayerScreen(
     onEnterPip: () -> Unit,
     onDownload: (VideoDetails, VideoStreamOption?, AudioStreamOption?, Boolean) -> Unit,
     onSaveToPlaylist: ((VideoDetails) -> Unit)? = null,
+    onToggleLike: (String) -> Unit = {},
+    onToggleLiveChat: (Boolean) -> Unit = {},
+    onSendLiveChatMessage: (String) -> Unit = {},
+    onToggleComments: (Boolean) -> Unit = {},
+    onPostComment: (String) -> Unit = {},
+    onRequireSignIn: () -> Unit = {},
     onToggleSubscribe: (String, String, String, Long) -> Unit,
     onOpenChannel: (String) -> Unit,
     onPlayRelated: (String) -> Unit,
@@ -745,9 +767,19 @@ fun ExpandedPlayerScreen(
                         VideoDetailsBody(
                             state = state,
                             isSubscribed = isSubscribed,
+                            isLiked = isLiked,
+                            isYouTubeConnected = isYouTubeConnected,
+                            liveChatState = liveChatState,
+                            commentsState = commentsState,
                             expandDescription = expandDescription,
                             onToggleDescription = { expandDescription = !expandDescription },
                             onOpenUnifiedMenu = { showUnifiedMenu = true },
+                            onToggleLike = onToggleLike,
+                            onToggleLiveChat = onToggleLiveChat,
+                            onSendLiveChatMessage = onSendLiveChatMessage,
+                            onToggleComments = onToggleComments,
+                            onPostComment = onPostComment,
+                            onRequireSignIn = onRequireSignIn,
                             onToggleSubscribe = onToggleSubscribe,
                             onOpenChannel = onOpenChannel,
                             onPlayRelated = onPlayRelated,
@@ -1042,9 +1074,19 @@ private fun PlayerHudOverlay(
 private fun VideoDetailsBody(
     state: PlayerUiState,
     isSubscribed: Boolean,
+    isLiked: Boolean,
+    isYouTubeConnected: Boolean,
+    liveChatState: LiveChatUiState,
+    commentsState: CommentsUiState,
     expandDescription: Boolean,
     onToggleDescription: () -> Unit,
     onOpenUnifiedMenu: () -> Unit,
+    onToggleLike: (String) -> Unit,
+    onToggleLiveChat: (Boolean) -> Unit,
+    onSendLiveChatMessage: (String) -> Unit,
+    onToggleComments: (Boolean) -> Unit,
+    onPostComment: (String) -> Unit,
+    onRequireSignIn: () -> Unit,
     onToggleSubscribe: (String, String, String, Long) -> Unit,
     onOpenChannel: (String) -> Unit,
     onPlayRelated: (String) -> Unit,
@@ -1156,13 +1198,83 @@ private fun VideoDetailsBody(
                 }
             }
 
-            // ONE unified button opening Speed (0.1x-10x), Quality, Audio Tracks, Playlist, PiP & Download
+            // Quick Action Pills: Like, Live Chat / Comments, and Player Menu
             item(key = "unified_control_button") {
-                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val displayedLikes = if (isLiked) activeVideo.likeCount.coerceAtLeast(0L) + 1L else activeVideo.likeCount
                     MonochromeGlassPill(
-                        label = "Player Menu • ${state.selectedQuality?.qualityLabel ?: "Auto"} • ${formatSpeedLabel(state.playbackSpeed)}",
+                        label = when {
+                            isLiked && displayedLikes > 0L -> "Liked • ${Formatters.formatCompactCount(displayedLikes, "")}".trim()
+                            isLiked -> "Liked"
+                            displayedLikes > 0L -> Formatters.formatCompactCount(displayedLikes, "")
+                            else -> "Like"
+                        },
+                        icon = Icons.Rounded.ThumbUp,
+                        selected = isLiked,
+                        onClick = { onToggleLike(activeVideo.url) }
+                    )
+
+                    if (activeVideo.isLive || liveChatState.isAvailable) {
+                        MonochromeGlassPill(
+                            label = if (liveChatState.messages.isNotEmpty()) {
+                                "Live Chat (${liveChatState.messages.size})"
+                            } else {
+                                "Live Chat"
+                            },
+                            icon = Icons.Rounded.ChatBubbleOutline,
+                            selected = liveChatState.isExpanded,
+                            onClick = { onToggleLiveChat(!liveChatState.isExpanded) }
+                        )
+                    }
+
+                    if (!activeVideo.isLive) {
+                        MonochromeGlassPill(
+                            label = if (commentsState.comments.isNotEmpty()) {
+                                "Comments (${commentsState.comments.size})"
+                            } else {
+                                "Comments"
+                            },
+                            icon = Icons.Rounded.Forum,
+                            selected = commentsState.isExpanded,
+                            onClick = { onToggleComments(!commentsState.isExpanded) }
+                        )
+                    }
+
+                    MonochromeGlassPill(
+                        label = "Menu • ${state.selectedQuality?.qualityLabel ?: "Auto"} • ${formatSpeedLabel(state.playbackSpeed)}",
                         icon = Icons.Rounded.Tune,
                         onClick = onOpenUnifiedMenu
+                    )
+                }
+            }
+
+            if (liveChatState.isExpanded) {
+                item(key = "live_chat_card") {
+                    LiveChatPanel(
+                        state = liveChatState,
+                        isYouTubeConnected = isYouTubeConnected,
+                        onCollapse = { onToggleLiveChat(false) },
+                        onSend = onSendLiveChatMessage,
+                        onRequireSignIn = onRequireSignIn
+                    )
+                }
+            }
+
+            if (commentsState.isExpanded && !activeVideo.isLive) {
+                item(key = "comments_card") {
+                    VideoCommentsPanel(
+                        state = commentsState,
+                        isYouTubeConnected = isYouTubeConnected,
+                        onCollapse = { onToggleComments(false) },
+                        onPost = onPostComment,
+                        onRequireSignIn = onRequireSignIn
                     )
                 }
             }
@@ -1526,6 +1638,413 @@ private fun UnifiedPlayerMenuDialog(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveChatPanel(
+    state: LiveChatUiState,
+    isYouTubeConnected: Boolean,
+    onCollapse: () -> Unit,
+    onSend: (String) -> Unit,
+    onRequireSignIn: () -> Unit
+) {
+    var draft by remember { mutableStateOf("") }
+    val chatScrollState = rememberScrollState()
+
+    LaunchedEffect(state.messages.size) {
+        if (state.messages.isNotEmpty()) {
+            chatScrollState.animateScrollTo(chatScrollState.maxValue)
+        }
+    }
+
+    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+        FrostedGlassCard(shape = RoundedCornerShape(20.dp)) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ChatBubbleOutline,
+                            contentDescription = null,
+                            tint = MonochromeColors.PureLight,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = if (state.isReplay) "Chat Replay" else "Live Chat",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+                    IconButton(onClick = onCollapse, modifier = Modifier.size(30.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowUp,
+                            contentDescription = "Collapse chat",
+                            tint = MonochromeColors.Silver
+                        )
+                    }
+                }
+
+                when {
+                    state.isLoading && state.messages.isEmpty() -> {
+                        Row(
+                            modifier = Modifier.padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                color = MonochromeColors.PureLight,
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Text("Connecting to live chat...", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+
+                    state.messages.isEmpty() -> {
+                        Text(
+                            text = state.statusMessage ?: "Waiting for live chat messages...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MonochromeColors.Silver
+                        )
+                    }
+
+                    else -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 260.dp)
+                                .verticalScroll(chatScrollState),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            state.messages.forEach { msg ->
+                                LiveChatMessageRow(msg)
+                            }
+                        }
+                    }
+                }
+
+                if (!state.statusMessage.isNullOrBlank() && state.messages.isNotEmpty()) {
+                    Text(
+                        text = state.statusMessage,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MonochromeColors.Silver
+                    )
+                }
+
+                if (!state.isReplay) {
+                    if (isYouTubeConnected) {
+                        ComposerInputRow(
+                            value = draft,
+                            placeholder = "Chat live on YouTube...",
+                            isBusy = state.isSending,
+                            onValueChange = { draft = it },
+                            onSend = {
+                                val text = draft.trim()
+                                if (text.isNotEmpty()) {
+                                    draft = ""
+                                    onSend(text)
+                                }
+                            }
+                        )
+                    } else {
+                        MonochromeGlassPill(
+                            label = "Sign in with YouTube to chat",
+                            icon = Icons.Rounded.Login,
+                            onClick = onRequireSignIn
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveChatMessageRow(msg: LiveChatMessage) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(24.dp)
+                .clip(CircleShape)
+                .background(MonochromeColors.Smoke),
+            contentAlignment = Alignment.Center
+        ) {
+            if (msg.authorAvatarUrl.isNotBlank()) {
+                AsyncImage(
+                    model = msg.authorAvatarUrl,
+                    contentDescription = msg.authorName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.Person,
+                    contentDescription = null,
+                    tint = MonochromeColors.Silver,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = msg.authorName,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = if (msg.isAuthorOwner || msg.isAuthorModerator) FontWeight.Bold else FontWeight.SemiBold,
+                        color = if (msg.isAuthorOwner) MonochromeColors.PureLight else MonochromeColors.Silver
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (msg.timestampText.isNotBlank()) {
+                    Text(
+                        text = msg.timestampText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MonochromeColors.Mist
+                    )
+                }
+            }
+            Text(
+                text = msg.messageText,
+                style = MaterialTheme.typography.bodySmall.copy(color = MonochromeColors.PureLight)
+            )
+        }
+    }
+}
+
+@Composable
+private fun VideoCommentsPanel(
+    state: CommentsUiState,
+    isYouTubeConnected: Boolean,
+    onCollapse: () -> Unit,
+    onPost: (String) -> Unit,
+    onRequireSignIn: () -> Unit
+) {
+    var draft by remember { mutableStateOf("") }
+
+    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+        FrostedGlassCard(shape = RoundedCornerShape(20.dp)) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Forum,
+                            contentDescription = null,
+                            tint = MonochromeColors.PureLight,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Comments",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+                    IconButton(onClick = onCollapse, modifier = Modifier.size(30.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowUp,
+                            contentDescription = "Collapse comments",
+                            tint = MonochromeColors.Silver
+                        )
+                    }
+                }
+
+                if (isYouTubeConnected) {
+                    ComposerInputRow(
+                        value = draft,
+                        placeholder = "Add a comment...",
+                        isBusy = state.isPosting,
+                        onValueChange = { draft = it },
+                        onSend = {
+                            val text = draft.trim()
+                            if (text.isNotEmpty()) {
+                                draft = ""
+                                onPost(text)
+                            }
+                        }
+                    )
+                } else {
+                    MonochromeGlassPill(
+                        label = "Sign in with YouTube to comment",
+                        icon = Icons.Rounded.Login,
+                        onClick = onRequireSignIn
+                    )
+                }
+
+                if (!state.statusMessage.isNullOrBlank()) {
+                    Text(
+                        text = state.statusMessage,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MonochromeColors.Silver
+                    )
+                }
+
+                if (state.isLoading && state.comments.isEmpty()) {
+                    Row(
+                        modifier = Modifier.padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            color = MonochromeColors.PureLight,
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Text("Loading comments...", style = MaterialTheme.typography.bodySmall)
+                    }
+                } else if (state.comments.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        state.comments.forEach { comment ->
+                            VideoCommentRow(comment)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VideoCommentRow(comment: VideoCommentItem) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(MonochromeColors.Smoke),
+            contentAlignment = Alignment.Center
+        ) {
+            if (comment.authorAvatarUrl.isNotBlank()) {
+                AsyncImage(
+                    model = comment.authorAvatarUrl,
+                    contentDescription = comment.authorName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.Person,
+                    contentDescription = null,
+                    tint = MonochromeColors.Silver,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = comment.authorName,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (comment.publishedText.isNotBlank()) {
+                    Text(
+                        text = comment.publishedText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MonochromeColors.Silver
+                    )
+                }
+            }
+            Text(
+                text = comment.text,
+                style = MaterialTheme.typography.bodySmall.copy(color = MonochromeColors.PureLight)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ComposerInputRow(
+    value: String,
+    placeholder: String,
+    isBusy: Boolean,
+    onValueChange: (String) -> Unit,
+    onSend: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(MonochromeColors.Obsidian)
+            .border(1.dp, MonochromeColors.SpecularMid, RoundedCornerShape(14.dp))
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(modifier = Modifier.weight(1f)) {
+            if (value.isEmpty()) {
+                Text(
+                    text = placeholder,
+                    style = MaterialTheme.typography.bodySmall.copy(color = MonochromeColors.Mist)
+                )
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                textStyle = MaterialTheme.typography.bodySmall.copy(color = MonochromeColors.PureLight),
+                cursorBrush = SolidColor(MonochromeColors.PureLight),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        if (isBusy) {
+            CircularProgressIndicator(
+                color = MonochromeColors.PureLight,
+                modifier = Modifier.size(18.dp),
+                strokeWidth = 2.dp
+            )
+        } else {
+            IconButton(
+                onClick = onSend,
+                enabled = value.isNotBlank(),
+                modifier = Modifier.size(30.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.Send,
+                    contentDescription = "Send",
+                    tint = if (value.isNotBlank()) MonochromeColors.PureLight else MonochromeColors.Mist,
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
     }

@@ -4,6 +4,7 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import com.glasstube.app.data.account.AccountRepository
+import com.glasstube.app.data.account.YouTubeWebRepository
 import com.glasstube.app.data.extractor.YoutubeRepository
 import com.glasstube.app.data.local.AppSettingsRepository
 import com.glasstube.app.data.local.GlassTubeDatabase
@@ -22,6 +23,8 @@ class GlassTubeApplication : Application() {
         private set
     lateinit var accountRepository: AccountRepository
         private set
+    lateinit var youtubeWebRepository: YouTubeWebRepository
+        private set
     lateinit var appSettingsRepository: AppSettingsRepository
         private set
     lateinit var playerManager: PlayerManager
@@ -35,6 +38,7 @@ class GlassTubeApplication : Application() {
         database = GlassTubeDatabase.getInstance(this)
         youtubeRepository = YoutubeRepository().apply { ensureInitialized() }
         accountRepository = AccountRepository(this)
+        youtubeWebRepository = YouTubeWebRepository(this)
         appSettingsRepository = AppSettingsRepository(this)
         playerManager = PlayerManager(
             context = this,

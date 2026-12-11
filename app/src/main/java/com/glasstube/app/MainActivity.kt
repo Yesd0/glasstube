@@ -98,6 +98,7 @@ import com.glasstube.app.ui.screens.SaveToPlaylistDialog
 import com.glasstube.app.ui.screens.SearchScreen
 import com.glasstube.app.ui.screens.SettingsScreen
 import com.glasstube.app.ui.screens.SubscriptionsScreen
+import com.glasstube.app.ui.screens.YouTubeSignInSheet
 import com.glasstube.app.ui.theme.AmbientMonochromeBackdrop
 import com.glasstube.app.ui.theme.ClearGlassCircleButton
 import com.glasstube.app.ui.theme.GlassTubeTheme
@@ -228,6 +229,9 @@ private fun GlassTubeRoot(
     val playlists by viewModel.playlists.collectAsState()
     val playlistItems by viewModel.playlistItems.collectAsState()
     val channelState by viewModel.channelState.collectAsState()
+    val likedVideoUrls by viewModel.likedVideoUrls.collectAsState()
+    val liveChatState by viewModel.liveChatState.collectAsState()
+    val commentsState by viewModel.commentsState.collectAsState()
     val playerState by viewModel.playerManager.uiState.collectAsState()
     val mediaController by viewModel.playerManager.controllerFlow.collectAsState()
 
@@ -242,9 +246,18 @@ private fun GlassTubeRoot(
         }
     }
 
-    LaunchedEffect(playerState.isFullscreen, playerState.hasActiveSession, playerState.isExpanded, view) {
+    LaunchedEffect(
+        playerState.isFullscreen,
+        playerState.hasActiveSession,
+        playerState.isExpanded,
+        accountState.isYouTubeSignInOpen,
+        view
+    ) {
         val allowFullscreen =
-            playerState.isFullscreen && playerState.hasActiveSession && playerState.isExpanded
+            playerState.isFullscreen &&
+                playerState.hasActiveSession &&
+                playerState.isExpanded &&
+                !accountState.isYouTubeSignInOpen
         if (playerState.isFullscreen && !allowFullscreen) {
             viewModel.playerManager.setFullscreen(false)
         }
@@ -256,10 +269,12 @@ private fun GlassTubeRoot(
             playerState.isExpanded ||
             searchState.isOpen ||
             accountState.isOpen ||
+            accountState.isYouTubeSignInOpen ||
             isSettingsOpen ||
             activePlaylist != null
     ) {
         when {
+            accountState.isYouTubeSignInOpen -> viewModel.closeYouTubeSignIn()
             playerState.isFullscreen -> viewModel.playerManager.setFullscreen(false)
             playerState.isExpanded -> viewModel.playerManager.setExpanded(false)
             isSettingsOpen -> viewModel.closeSettings()
@@ -314,6 +329,7 @@ private fun GlassTubeRoot(
                 AppTab.LIBRARY -> {
                     LibraryScreen(
                         session = accountState.session,
+                        isYouTubeConnected = accountState.youtubeAccount.isConnected,
                         downloads = downloads,
                         history = watchHistory,
                         playlists = playlists,
@@ -321,6 +337,7 @@ private fun GlassTubeRoot(
                         topContentPadding = topPad,
                         bottomContentPadding = bottomPad,
                         onOpenAccount = viewModel::openAccountSheet,
+                        onOpenYourChannel = viewModel::openYourChannel,
                         onOpenSettings = viewModel::openSettings,
                         onOpenPlaylist = viewModel::openPlaylist,
                         onOpenCreatePlaylist = viewModel::openCreatePlaylist,
@@ -419,7 +436,7 @@ private fun GlassTubeRoot(
             )
         }
 
-        // Local Profile Account Sheet
+        // Account & Connected YouTube Sheet
         AnimatedVisibility(
             visible = accountState.isOpen,
             enter = fadeIn(),
@@ -427,6 +444,10 @@ private fun GlassTubeRoot(
         ) {
             AccountSheet(
                 state = accountState,
+                onOpenYouTubeSignIn = viewModel::openYouTubeSignIn,
+                onSyncYouTube = viewModel::syncYouTubeNow,
+                onDisconnectYouTube = viewModel::disconnectYouTubeAccount,
+                onOpenYourChannel = viewModel::openYourChannel,
                 onUpdateProfile = viewModel::updateLocalProfile,
                 onCreateProfile = viewModel::createLocalProfile,
                 onSwitchProfile = viewModel::switchLocalProfile,
@@ -482,7 +503,7 @@ private fun GlassTubeRoot(
             )
         }
 
-        // Channel Overlay Sheet
+        // Channel / Your Channel Overlay Sheet
         AnimatedVisibility(
             visible = channelState.isOpen,
             enter = fadeIn(),
@@ -493,6 +514,9 @@ private fun GlassTubeRoot(
             ChannelSheet(
                 state = channelState,
                 isSubscribed = isChannelSubscribed,
+                playlists = playlists,
+                watchHistory = watchHistory,
+                onOpenPlaylist = viewModel::openPlaylist,
                 onToggleSubscribe = viewModel::toggleSubscription,
                 onVideoClick = viewModel::playVideo,
                 onSaveToPlaylist = viewModel::openSaveToPlaylist,
@@ -506,12 +530,17 @@ private fun GlassTubeRoot(
             enter = slideInVertically { it / 2 } + fadeIn(),
             exit = slideOutVertically { it / 2 } + fadeOut()
         ) {
+            val activeUrl = playerState.activeVideo?.url.orEmpty()
             val currentChannelUrl = playerState.activeVideo?.channelUrl.orEmpty()
             val isVideoChannelSubscribed = subscriptions.any { it.channelUrl == currentChannelUrl }
             ExpandedPlayerScreen(
                 state = playerState,
                 player = mediaController,
                 isSubscribed = isVideoChannelSubscribed,
+                isLiked = activeUrl in likedVideoUrls,
+                isYouTubeConnected = accountState.youtubeAccount.isConnected,
+                liveChatState = liveChatState,
+                commentsState = commentsState,
                 skipSeconds = appSettings.skipSeconds,
                 onMinimize = { viewModel.playerManager.setExpanded(false) },
                 onTogglePlayPause = viewModel.playerManager::togglePlayPause,
@@ -527,6 +556,12 @@ private fun GlassTubeRoot(
                 onEnterPip = onEnterPip,
                 onDownload = viewModel::startDownload,
                 onSaveToPlaylist = viewModel::openSaveDetailsToPlaylist,
+                onToggleLike = viewModel::toggleLikeVideo,
+                onToggleLiveChat = viewModel::setLiveChatExpanded,
+                onSendLiveChatMessage = viewModel::sendLiveChatMessage,
+                onToggleComments = viewModel::setCommentsExpanded,
+                onPostComment = viewModel::postComment,
+                onRequireSignIn = viewModel::openYouTubeSignIn,
                 onToggleSubscribe = viewModel::toggleSubscription,
                 onOpenChannel = { url ->
                     viewModel.playerManager.setExpanded(false)
@@ -535,6 +570,20 @@ private fun GlassTubeRoot(
                 onPlayRelated = viewModel::playVideo,
                 onRetry = { playerState.activeVideo?.url?.let(viewModel::playVideo) },
                 onSaveRelatedToPlaylist = viewModel::openSaveToPlaylist
+            )
+        }
+
+        // In-App Smooth YouTube Sign-In WebView Sheet (auto-closes on authentication)
+        AnimatedVisibility(
+            visible = accountState.isYouTubeSignInOpen,
+            enter = slideInVertically { it / 2 } + fadeIn(),
+            exit = slideOutVertically { it / 2 } + fadeOut()
+        ) {
+            YouTubeSignInSheet(
+                isConnecting = accountState.isConnectingYouTube,
+                errorMessage = accountState.youtubeError,
+                onCookiesCaptured = viewModel::onYouTubeCookiesCaptured,
+                onClose = viewModel::closeYouTubeSignIn
             )
         }
 

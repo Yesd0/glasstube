@@ -110,6 +110,15 @@ data class ChannelDetails(
     val pastLiveStreams: List<VideoItem> = emptyList()
 )
 
+data class VideoCommentItem(
+    val id: String,
+    val authorName: String,
+    val authorAvatarUrl: String,
+    val text: String,
+    val publishedText: String,
+    val likeCount: Int = 0
+)
+
 data class FeedPage(
     val videos: List<VideoItem>,
     val channels: List<ChannelSearchItem> = emptyList(),
