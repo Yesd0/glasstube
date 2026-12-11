@@ -10,6 +10,7 @@ import com.glasstube.app.data.local.AppSettingsRepository
 import com.glasstube.app.data.local.GlassTubeDatabase
 import com.glasstube.app.download.DownloadCoordinator
 import com.glasstube.app.player.PlayerManager
+import com.glasstube.app.shorts.ShortsRepository
 
 /**
  * Application container providing shared database, YouTube extractor repository,
@@ -20,6 +21,8 @@ class GlassTubeApplication : Application() {
     lateinit var database: GlassTubeDatabase
         private set
     lateinit var youtubeRepository: YoutubeRepository
+        private set
+    lateinit var shortsRepository: ShortsRepository
         private set
     lateinit var accountRepository: AccountRepository
         private set
@@ -37,6 +40,7 @@ class GlassTubeApplication : Application() {
         createDownloadNotificationChannel()
         database = GlassTubeDatabase.getInstance(this)
         youtubeRepository = YoutubeRepository().apply { ensureInitialized() }
+        shortsRepository = ShortsRepository(youtubeRepository)
         accountRepository = AccountRepository(this)
         youtubeWebRepository = YouTubeWebRepository(this)
         appSettingsRepository = AppSettingsRepository(this)

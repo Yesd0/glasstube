@@ -1,10 +1,15 @@
 package com.glasstube.app.ui.screens
 
+import android.graphics.Bitmap
 import android.view.LayoutInflater
+import android.view.TextureView
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -91,6 +96,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -349,6 +355,43 @@ fun ExpandedPlayerScreen(
     var zoomOffset by remember { mutableStateOf(Offset.Zero) }
     var zoomHudLabel by remember { mutableStateOf<String?>(null) }
     var stageSize by remember { mutableStateOf(IntSize.Zero) }
+    var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
+
+    // Landscape-only ambient colors sampled smoothly from active video frames
+    var rawLeftGlow by remember { mutableStateOf(Color(0xFF1A1A20)) }
+    var rawRightGlow by remember { mutableStateOf(Color(0xFF1A1A20)) }
+    var rawTopGlow by remember { mutableStateOf(Color(0xFF121218)) }
+    var rawBottomGlow by remember { mutableStateOf(Color(0xFF121218)) }
+
+    val leftGlowColor by animateColorAsState(targetValue = rawLeftGlow, animationSpec = tween(680), label = "ambientLeft")
+    val rightGlowColor by animateColorAsState(targetValue = rawRightGlow, animationSpec = tween(680), label = "ambientRight")
+    val topGlowColor by animateColorAsState(targetValue = rawTopGlow, animationSpec = tween(680), label = "ambientTop")
+    val bottomGlowColor by animateColorAsState(targetValue = rawBottomGlow, animationSpec = tween(680), label = "ambientBottom")
+
+    LaunchedEffect(state.isFullscreen, state.isPlaying, state.isAudioOnly, state.isInPipMode, playerViewRef) {
+        if (!state.isFullscreen || state.isAudioOnly || state.isInPipMode) {
+            return@LaunchedEffect
+        }
+        while (true) {
+            val tv = playerViewRef?.videoSurfaceView as? TextureView
+            if (tv != null && tv.isAvailable && tv.width > 0 && tv.height > 0) {
+                runCatching {
+                    val bmp = tv.getBitmap(12, 8)
+                    if (bmp != null) {
+                        try {
+                            rawLeftGlow = sampleEdgeRegionColor(bmp, 0..1, 1..6)
+                            rawRightGlow = sampleEdgeRegionColor(bmp, 10..11, 1..6)
+                            rawTopGlow = sampleEdgeRegionColor(bmp, 2..9, 0..1)
+                            rawBottomGlow = sampleEdgeRegionColor(bmp, 2..9, 6..7)
+                        } finally {
+                            bmp.recycle()
+                        }
+                    }
+                }
+            }
+            delay(if (state.isPlaying) 360L else 900L)
+        }
+    }
 
     val latestPlaybackSpeed by rememberUpdatedState(state.playbackSpeed)
     val latestIsFullscreen by rememberUpdatedState(state.isFullscreen)
@@ -586,6 +629,44 @@ fun ExpandedPlayerScreen(
                         channelName = state.displayChannel
                     )
                 } else {
+                    if (state.isFullscreen && !state.isInPipMode) {
+                        Canvas(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(MonochromeColors.Obsidian)
+                        ) {
+                            // Left edge ambient glow
+                            drawRect(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(leftGlowColor.copy(alpha = 0.72f), Color.Transparent),
+                                    center = Offset(0f, size.height * 0.5f),
+                                    radius = size.width * 0.62f
+                                ),
+                                size = size
+                            )
+                            // Right edge ambient glow
+                            drawRect(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(rightGlowColor.copy(alpha = 0.72f), Color.Transparent),
+                                    center = Offset(size.width, size.height * 0.5f),
+                                    radius = size.width * 0.62f
+                                ),
+                                size = size
+                            )
+                            // Top & Bottom subtle halo
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(
+                                        topGlowColor.copy(alpha = 0.36f),
+                                        Color.Transparent,
+                                        bottomGlowColor.copy(alpha = 0.36f)
+                                    )
+                                ),
+                                size = size
+                            )
+                        }
+                    }
+
                     AndroidView(
                         factory = { ctx ->
                             (LayoutInflater.from(ctx).inflate(R.layout.player_texture_view, null, false) as PlayerView).apply {
@@ -596,12 +677,17 @@ fun ExpandedPlayerScreen(
                                     AspectRatioFrameLayout.RESIZE_MODE_FIT
                                 }
                                 setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
-                            }
+                                setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                                setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                            }.also { playerViewRef = it }
                         },
                         update = { view ->
+                            if (playerViewRef !== view) playerViewRef = view
                             if (view.player !== player) {
                                 view.player = player
                             }
+                            view.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                            view.setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
                             val targetResize = if (isFillScreenMode) {
                                 AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                             } else {
@@ -1831,7 +1917,7 @@ private fun LiveChatMessageRow(msg: LiveChatMessage) {
 }
 
 @Composable
-private fun VideoCommentsPanel(
+internal fun VideoCommentsPanel(
     state: CommentsUiState,
     isYouTubeConnected: Boolean,
     onCollapse: () -> Unit,
@@ -2048,6 +2134,40 @@ private fun ComposerInputRow(
             }
         }
     }
+}
+
+private fun sampleEdgeRegionColor(
+    bmp: Bitmap,
+    xs: IntRange,
+    ys: IntRange
+): Color {
+    var rSum = 0L
+    var gSum = 0L
+    var bSum = 0L
+    var count = 0
+    for (x in xs) {
+        if (x !in 0 until bmp.width) continue
+        for (y in ys) {
+            if (y !in 0 until bmp.height) continue
+            val px = bmp.getPixel(x, y)
+            rSum += android.graphics.Color.red(px)
+            gSum += android.graphics.Color.green(px)
+            bSum += android.graphics.Color.blue(px)
+            count++
+        }
+    }
+    if (count == 0) return Color(0xFF1A1A20)
+    val r = (rSum / count) / 255f
+    val g = (gSum / count) / 255f
+    val b = (bSum / count) / 255f
+
+    // Boost chroma/luminance gently so dark scenes still yield smooth edge illumination
+    val avg = (r + g + b) / 3f
+    val satBoost = 1.45f
+    val liftedR = ((avg + (r - avg) * satBoost) * 1.15f + 0.08f).coerceIn(0.08f, 0.92f)
+    val liftedG = ((avg + (g - avg) * satBoost) * 1.15f + 0.08f).coerceIn(0.08f, 0.92f)
+    val liftedB = ((avg + (b - avg) * satBoost) * 1.15f + 0.08f).coerceIn(0.08f, 0.92f)
+    return Color(liftedR, liftedG, liftedB, 1f)
 }
 
 private fun formatSpeedLabel(speed: Float): String {

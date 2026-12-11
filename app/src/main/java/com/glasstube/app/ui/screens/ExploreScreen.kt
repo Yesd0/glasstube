@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -58,18 +59,18 @@ fun HomeScreen(
     onVideoClick: (String) -> Unit,
     onChannelClick: (String) -> Unit,
     modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState(),
     onSaveToPlaylist: ((VideoItem) -> Unit)? = null
 ) {
-    val listState = rememberLazyListState()
     val shouldLoadMore by remember {
         derivedStateOf {
             val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
             val total = listState.layoutInfo.totalItemsCount
-            total > 0 && lastVisible >= total - 3
+            total > 0 && lastVisible >= total - 5
         }
     }
 
-    LaunchedEffect(shouldLoadMore, state.nextPage) {
+    LaunchedEffect(shouldLoadMore, state.videos.size, state.nextPage, state.isLoading, state.isLoadingMore) {
         if (shouldLoadMore && state.nextPage != null && !state.isLoading && !state.isLoadingMore) {
             onLoadMore()
         }

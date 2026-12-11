@@ -1,6 +1,7 @@
 package com.glasstube.app.ui
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.glasstube.app.GlassTubeApplication
@@ -8,7 +9,9 @@ import com.glasstube.app.data.account.AccountSession
 import com.glasstube.app.data.account.LiveChatMessage
 import com.glasstube.app.data.account.WebActionResult
 import com.glasstube.app.data.account.YouTubeAccountInfo
+import com.glasstube.app.data.account.YouTubeChannelOption
 import com.glasstube.app.data.extractor.AudioStreamOption
+import com.glasstube.app.shorts.ShortItem
 import com.glasstube.app.data.extractor.ChannelDetails
 import com.glasstube.app.data.extractor.ChannelSearchItem
 import com.glasstube.app.data.extractor.VideoCommentItem
@@ -41,6 +44,7 @@ import java.util.UUID
 
 enum class AppTab(val label: String) {
     HOME("Home"),
+    SHORTS("Shorts"),
     SUBSCRIPTIONS("Subs"),
     LIBRARY("You")
 }
@@ -79,9 +83,20 @@ data class SearchUiState(
     val isOpen: Boolean = false,
     val query: String = "",
     val activeQuery: String? = null,
+    val continuationQuery: String? = null,
+    val triedContinuationQueries: Set<String> = emptySet(),
     val suggestions: List<String> = emptyList(),
     val videos: List<VideoItem> = emptyList(),
     val channels: List<ChannelSearchItem> = emptyList(),
+    val nextPage: Page? = null,
+    val isLoading: Boolean = false,
+    val isLoadingMore: Boolean = false,
+    val errorMessage: String? = null
+)
+
+data class ShortsUiState(
+    val items: List<ShortItem> = emptyList(),
+    val queryIndex: Int = 0,
     val nextPage: Page? = null,
     val isLoading: Boolean = false,
     val isLoadingMore: Boolean = false,
@@ -130,6 +145,7 @@ data class SubscriptionsUiState(
 data class ChannelUiState(
     val isOpen: Boolean = false,
     val isLoading: Boolean = false,
+    val isLoadingMore: Boolean = false,
     val isOwnChannel: Boolean = false,
     val details: ChannelDetails? = null,
     val errorMessage: String? = null
@@ -143,6 +159,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as GlassTubeApplication
     private val repository = app.youtubeRepository
+    val shortsRepository = app.shortsRepository
     private val accountRepository = app.accountRepository
     private val youtubeWebRepository = app.youtubeWebRepository
     private val settingsRepository = app.appSettingsRepository
@@ -157,6 +174,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _homeState = MutableStateFlow(HomeUiState())
     val homeState: StateFlow<HomeUiState> = _homeState.asStateFlow()
+
+    private val _shortsState = MutableStateFlow(ShortsUiState())
+    val shortsState: StateFlow<ShortsUiState> = _shortsState.asStateFlow()
+
+    private val _shortCommentsVideoUrl = MutableStateFlow<String?>(null)
+    val shortCommentsVideoUrl: StateFlow<String?> = _shortCommentsVideoUrl.asStateFlow()
+
+    private val _downloadExportStatus = MutableStateFlow<String?>(null)
+    val downloadExportStatus: StateFlow<String?> = _downloadExportStatus.asStateFlow()
 
     private val _searchState = MutableStateFlow(SearchUiState())
     val searchState: StateFlow<SearchUiState> = _searchState.asStateFlow()
@@ -309,12 +335,74 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectTab(tab: AppTab) {
         _selectedTab.value = tab
+        if (tab == AppTab.SHORTS) {
+            if (playerManager.uiState.value.isPlaying) {
+                playerManager.togglePlayPause()
+            }
+            if (_shortsState.value.items.isEmpty() && !_shortsState.value.isLoading) {
+                loadShortsFeed(reset = true)
+            }
+        }
+    }
+
+    // --- Isolated Shorts Engine ---
+    fun loadShortsFeed(reset: Boolean = false) {
+        val current = _shortsState.value
+        if (!reset && (current.isLoading || current.isLoadingMore)) return
+        viewModelScope.launch {
+            _shortsState.update {
+                if (reset) ShortsUiState(isLoading = true) else it.copy(isLoadingMore = true, errorMessage = null)
+            }
+            runCatching {
+                shortsRepository.fetchShortsFeed(
+                    queryIndex = if (reset) 0 else current.queryIndex,
+                    page = if (reset) null else current.nextPage
+                )
+            }.onSuccess { batch ->
+                _shortsState.update { state ->
+                    val merged = if (reset) batch.items else (state.items + batch.items).distinctBy { it.videoId }
+                    state.copy(
+                        items = merged,
+                        queryIndex = batch.searchQueryIndex,
+                        nextPage = batch.searchPage,
+                        isLoading = false,
+                        isLoadingMore = false,
+                        errorMessage = null
+                    )
+                }
+            }.onFailure { err ->
+                _shortsState.update {
+                    it.copy(
+                        isLoading = false,
+                        isLoadingMore = false,
+                        errorMessage = err.localizedMessage ?: "Failed to load Shorts"
+                    )
+                }
+            }
+        }
+    }
+
+    fun openShortComments(videoUrl: String) {
+        _shortCommentsVideoUrl.value = videoUrl
+        _commentsState.value = CommentsUiState(videoUrl = videoUrl, isExpanded = true)
+        loadVideoComments(videoUrl)
+    }
+
+    fun closeShortComments() {
+        _shortCommentsVideoUrl.value = null
     }
 
     // --- App Settings ---
     fun openSettings() { _isSettingsOpen.value = true }
     fun closeSettings() { _isSettingsOpen.value = false }
     fun selectAppIcon(option: AppIconOption) = settingsRepository.selectAppIcon(option)
+    fun uploadCustomAppIcon(uri: Uri) {
+        viewModelScope.launch {
+            settingsRepository.saveCustomIconFromUri(uri)
+        }
+    }
+    fun clearCustomAppIcon() = settingsRepository.clearCustomIcon()
+    fun pinCustomIconShortcut() = settingsRepository.pinCustomIconShortcut()
     fun setDefaultQuality(q: String) = settingsRepository.setDefaultQuality(q)
     fun setSkipSeconds(sec: Int) = settingsRepository.setSkipSeconds(sec)
     fun setAutoPip(enabled: Boolean) = settingsRepository.setAutoPip(enabled)
@@ -671,6 +759,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun switchYouTubeChannel(channel: YouTubeChannelOption) {
+        viewModelScope.launch {
+            _accountState.update {
+                it.copy(isConnectingYouTube = true, statusMessage = "Switching to ${channel.displayName}...")
+            }
+            val result = youtubeWebRepository.switchChannel(channel)
+            result.onSuccess { ytInfo ->
+                val cleanHandle = ytInfo.handle.removePrefix("@").ifBlank {
+                    ytInfo.displayName.lowercase().replace(Regex("[^a-z0-9._]"), "")
+                }
+                val updatedProfile = accountRepository.updateActiveProfile(
+                    displayName = ytInfo.displayName.ifBlank { channel.displayName },
+                    username = cleanHandle.ifBlank { accountRepository.getCurrentSession().username },
+                    avatarUrl = ytInfo.avatarUrl.ifBlank { accountRepository.getCurrentSession().avatarUrl }
+                )
+                val subCount = syncWebSubscriptionsToRoom()
+                _accountState.update {
+                    it.copy(
+                        session = updatedProfile,
+                        profiles = accountRepository.getAllProfiles(),
+                        youtubeAccount = ytInfo,
+                        isConnectingYouTube = false,
+                        statusMessage = "Switched to ${ytInfo.displayName} • $subCount subscriptions synced."
+                    )
+                }
+            }.onFailure { err ->
+                _accountState.update {
+                    it.copy(
+                        isConnectingYouTube = false,
+                        statusMessage = err.localizedMessage ?: "Failed to switch YouTube channel."
+                    )
+                }
+            }
+        }
+    }
+
     fun disconnectYouTubeAccount() {
         viewModelScope.launch {
             youtubeWebRepository.disconnect()
@@ -842,6 +966,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     isOpen = true,
                     query = trimmed,
                     activeQuery = trimmed,
+                    continuationQuery = trimmed,
+                    triedContinuationQueries = setOf(trimmed.lowercase()),
                     suggestions = emptyList(),
                     isLoading = true,
                     errorMessage = null,
@@ -874,25 +1000,60 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun loadMoreSearch() {
         val state = _searchState.value
-        val page = state.nextPage ?: return
-        val query = state.activeQuery ?: return
+        val baseQuery = state.activeQuery ?: return
         if (state.isLoading || state.isLoadingMore) return
 
         viewModelScope.launch {
             _searchState.update { it.copy(isLoadingMore = true) }
-            runCatching {
-                repository.search(query, page)
-            }.onSuccess { more ->
-                _searchState.update { current ->
-                    current.copy(
-                        videos = (current.videos + more.videos).distinctBy { it.url },
-                        channels = (current.channels + more.channels).distinctBy { it.url },
-                        nextPage = more.nextPage,
-                        isLoadingMore = false
-                    )
+            val currentQuery = state.continuationQuery ?: baseQuery
+            val page = state.nextPage
+
+            if (page != null) {
+                val more = runCatching { repository.search(currentQuery, page) }.getOrNull()
+                if (more != null && more.videos.isNotEmpty()) {
+                    var newlyAdded = false
+                    _searchState.update { current ->
+                        val merged = (current.videos + more.videos).distinctBy { it.url }
+                        newlyAdded = merged.size > current.videos.size
+                        current.copy(
+                            videos = merged,
+                            channels = (current.channels + more.channels).distinctBy { it.url },
+                            nextPage = more.nextPage,
+                            isLoadingMore = false
+                        )
+                    }
+                    if (newlyAdded) return@launch
                 }
-            }.onFailure {
-                _searchState.update { it.copy(isLoadingMore = false) }
+            }
+
+            // Pivot seamlessly to related expansion query so search stays endless
+            val suggestions = runCatching { repository.fetchSearchSuggestions(baseQuery) }.getOrDefault(emptyList())
+            val candidates = (suggestions + listOf(
+                "$baseQuery videos",
+                "$baseQuery latest",
+                "$baseQuery highlights",
+                "$baseQuery mix",
+                "$baseQuery 4k",
+                "$baseQuery live",
+                "$baseQuery playlist"
+            )).distinct()
+
+            val nextQuery = candidates.firstOrNull {
+                it.trim().lowercase() !in _searchState.value.triedContinuationQueries
+            } ?: "$baseQuery ${(candidates.size + _searchState.value.triedContinuationQueries.size)}"
+
+            val nextBatch = runCatching { repository.search(nextQuery, null) }.getOrNull()
+            _searchState.update { current ->
+                val merged = if (nextBatch != null) {
+                    (current.videos + nextBatch.videos).distinctBy { it.url }
+                } else current.videos
+                current.copy(
+                    videos = merged,
+                    continuationQuery = nextQuery,
+                    triedContinuationQueries = current.triedContinuationQueries + nextQuery.trim().lowercase(),
+                    nextPage = nextBatch?.nextPage,
+                    isLoadingMore = false
+                )
             }
         }
     }
@@ -960,6 +1121,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun closeChannel() {
         _channelState.value = ChannelUiState(isOpen = false)
+    }
+
+    fun loadMoreChannelVideos() {
+        val state = _channelState.value
+        val details = state.details ?: return
+        val handler = details.videosTabHandler ?: return
+        val nextPage = details.videosNextPage ?: return
+        if (state.isLoading || state.isLoadingMore) return
+
+        viewModelScope.launch {
+            _channelState.update { it.copy(isLoadingMore = true) }
+            runCatching {
+                repository.fetchMoreChannelVideos(
+                    tabHandler = handler,
+                    page = nextPage,
+                    fallbackAvatarUrl = details.avatarUrl
+                )
+            }.onSuccess { (extraVideos, nextNextPage) ->
+                _channelState.update { current ->
+                    val currentDetails = current.details ?: return@update current.copy(isLoadingMore = false)
+                    current.copy(
+                        isLoadingMore = false,
+                        details = currentDetails.copy(
+                            videos = (currentDetails.videos + extraVideos).distinctBy { it.url },
+                            videosNextPage = nextNextPage
+                        )
+                    )
+                }
+            }.onFailure {
+                _channelState.update { it.copy(isLoadingMore = false) }
+            }
+        }
     }
 
     fun toggleSubscription(
@@ -1205,6 +1398,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteDownload(download: DownloadEntity) {
         downloadCoordinator.deleteDownload(download)
+    }
+
+    fun exportDownloadToDevice(download: DownloadEntity) {
+        viewModelScope.launch {
+            _downloadExportStatus.value = "Saving ${download.title} to device storage..."
+            val result = downloadCoordinator.exportToDeviceStorage(download)
+            _downloadExportStatus.value = result.getOrElse {
+                "Export failed: ${it.localizedMessage ?: "Unknown error"}"
+            }
+            delay(4_500L)
+            _downloadExportStatus.value = null
+        }
     }
 
     fun deleteHistoryItem(videoUrl: String) {

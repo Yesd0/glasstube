@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -39,6 +40,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -78,6 +81,7 @@ fun ChannelSheet(
     playlists: List<PlaylistEntity> = emptyList(),
     watchHistory: List<WatchHistoryEntity> = emptyList(),
     onOpenPlaylist: (PlaylistEntity) -> Unit = {},
+    onLoadMoreVideos: () -> Unit = {},
     onToggleSubscribe: (channelUrl: String, name: String, avatar: String, subs: Long) -> Unit,
     onVideoClick: (String) -> Unit,
     onSaveToPlaylist: (VideoItem) -> Unit,
@@ -86,6 +90,21 @@ fun ChannelSheet(
 ) {
     var activeTab by rememberSaveable(state.details?.url) {
         mutableStateOf(ChannelFilterTab.RECOMMENDED)
+    }
+    val listState = rememberLazyListState()
+    val shouldLoadMore by remember {
+        derivedStateOf {
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            val total = listState.layoutInfo.totalItemsCount
+            total > 0 && lastVisible >= total - 5
+        }
+    }
+
+    LaunchedEffect(shouldLoadMore, state.details?.videos?.size, state.details?.videosNextPage, state.isLoadingMore, activeTab) {
+        val hasMore = state.details?.videosNextPage != null
+        if (shouldLoadMore && hasMore && !state.isLoading && !state.isLoadingMore && !state.isOwnChannel) {
+            onLoadMoreVideos()
+        }
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -157,6 +176,7 @@ fun ChannelSheet(
                     }
 
                     LazyColumn(
+                        state = listState,
                         contentPadding = PaddingValues(bottom = 24.dp)
                     ) {
                         item(key = "channel_banner") {
@@ -334,6 +354,18 @@ fun ChannelSheet(
                                         onSaveToPlaylist = { onSaveToPlaylist(video) }
                                     )
                                 }
+                            if (state.isLoadingMore) {
+                                item(key = "channel_loading_more") {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 16.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        CircularProgressIndicator(color = MonochromeColors.PureLight)
+                                    }
+                                }
+                            }
                             }
 
                         if (state.isOwnChannel && playlists.isNotEmpty()) {

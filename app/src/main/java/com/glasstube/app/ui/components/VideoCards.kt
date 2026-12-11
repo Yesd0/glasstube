@@ -26,22 +26,26 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.glasstube.app.data.extractor.ChannelAvatarCache
 import com.glasstube.app.data.extractor.ChannelSearchItem
 import com.glasstube.app.data.extractor.VideoItem
 import com.glasstube.app.ui.theme.MonochromeColors
 import com.glasstube.app.util.Formatters
 
 /**
- * YouTube-style feed video item: full-width sharp rectangular 16:9 thumbnail with
- * natural colors, metadata below, and a thin hairline separator instead of rounded boxes.
+ * YouTube-style feed video item: crisp rounded 16:9 thumbnail with natural colors,
+ * resolved YouTube channel icon badge, metadata below, and hairline divider.
  */
 @Composable
 fun VideoFeedCard(
@@ -51,6 +55,18 @@ fun VideoFeedCard(
     modifier: Modifier = Modifier,
     onSaveToPlaylist: (() -> Unit)? = null
 ) {
+    val resolvedAvatar by produceState(
+        initialValue = video.channelAvatarUrl.ifBlank { ChannelAvatarCache.get(video.channelUrl) },
+        key1 = video.channelUrl,
+        key2 = video.channelAvatarUrl
+    ) {
+        if (video.channelAvatarUrl.isNotBlank()) {
+            value = video.channelAvatarUrl
+        } else if (value.isBlank() && video.channelUrl.isNotBlank()) {
+            value = ChannelAvatarCache.resolve(video.channelUrl)
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -59,7 +75,9 @@ fun VideoFeedCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 2.dp)
                 .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(14.dp))
                 .background(MonochromeColors.Graphite)
         ) {
             AsyncImage(
@@ -73,7 +91,7 @@ fun VideoFeedCard(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(8.dp)
-                    .background(Color(0xCC000000), RoundedCornerShape(4.dp))
+                    .background(Color(0xCC000000), RoundedCornerShape(6.dp))
                     .padding(horizontal = 6.dp, vertical = 2.dp)
             ) {
                 Text(
@@ -98,20 +116,31 @@ fun VideoFeedCard(
                     .clickable(onClick = onChannelClick),
                 contentAlignment = Alignment.Center
             ) {
-                if (video.channelAvatarUrl.isNotBlank()) {
+                if (resolvedAvatar.isNotBlank()) {
                     AsyncImage(
-                        model = video.channelAvatarUrl,
+                        model = resolvedAvatar,
                         contentDescription = video.channelName,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
-                    Icon(
-                        imageVector = Icons.Rounded.Person,
-                        contentDescription = null,
-                        tint = MonochromeColors.Silver,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    val initial = video.channelName.trim().firstOrNull()?.uppercaseChar()?.toString()
+                    if (!initial.isNullOrBlank()) {
+                        Text(
+                            text = initial,
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                color = MonochromeColors.PureLight,
+                                fontWeight = FontWeight.Bold
+                            )
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Person,
+                            contentDescription = null,
+                            tint = MonochromeColors.Silver,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
 
@@ -179,6 +208,7 @@ fun CompactVideoRow(
                 modifier = Modifier
                     .width(148.dp)
                     .aspectRatio(16f / 9f)
+                    .clip(RoundedCornerShape(10.dp))
                     .background(MonochromeColors.Smoke)
             ) {
                 AsyncImage(
@@ -298,7 +328,9 @@ fun LoadingGlassSkeleton(modifier: Modifier = Modifier) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 2.dp)
                 .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(14.dp))
                 .background(MonochromeColors.GlassFillLow)
         )
         Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {

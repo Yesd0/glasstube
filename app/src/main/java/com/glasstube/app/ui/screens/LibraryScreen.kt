@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistPlay
+import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.HorizontalDivider
@@ -77,6 +78,7 @@ fun LibraryScreen(
     history: List<WatchHistoryEntity>,
     playlists: List<PlaylistEntity>,
     playlistItems: List<PlaylistItemEntity>,
+    exportStatusMessage: String? = null,
     topContentPadding: Dp,
     bottomContentPadding: Dp,
     onOpenAccount: () -> Unit,
@@ -85,6 +87,7 @@ fun LibraryScreen(
     onOpenPlaylist: (PlaylistEntity) -> Unit,
     onOpenCreatePlaylist: () -> Unit,
     onPlayOffline: (DownloadEntity) -> Unit,
+    onExportDownload: (DownloadEntity) -> Unit = {},
     onDeleteDownload: (DownloadEntity) -> Unit,
     onPlayHistoryVideo: (String) -> Unit,
     onDeleteHistoryItem: (String) -> Unit,
@@ -317,6 +320,20 @@ fun LibraryScreen(
             }
         }
 
+        if (!exportStatusMessage.isNullOrBlank()) {
+            item(key = "export_status_banner") {
+                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    FrostedGlassCard(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = exportStatusMessage,
+                            style = MaterialTheme.typography.bodySmall.copy(color = MonochromeColors.PureLight),
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+            }
+        }
+
         if (downloads.isEmpty()) {
             item(key = "empty_downloads") {
                 Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
@@ -332,6 +349,7 @@ fun LibraryScreen(
                 DownloadItemRow(
                     download = download,
                     onPlay = { onPlayOffline(download) },
+                    onExportToDevice = { onExportDownload(download) },
                     onDelete = { onDeleteDownload(download) }
                 )
             }
@@ -357,6 +375,7 @@ private fun HistoryCarouselCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(12.dp))
                 .background(MonochromeColors.Smoke)
         ) {
             AsyncImage(
@@ -414,8 +433,9 @@ private fun PlaylistCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(12.dp))
                 .background(MonochromeColors.Graphite)
-                .border(0.8.dp, MonochromeColors.SpecularDim),
+                .border(0.8.dp, MonochromeColors.SpecularDim, RoundedCornerShape(12.dp)),
             contentAlignment = Alignment.Center
         ) {
             if (coverUrl.isNotBlank()) {
@@ -472,6 +492,7 @@ private fun PlaylistCard(
 private fun DownloadItemRow(
     download: DownloadEntity,
     onPlay: () -> Unit,
+    onExportToDevice: () -> Unit,
     onDelete: () -> Unit
 ) {
     val isReady = download.status == DownloadStatus.COMPLETED
@@ -488,6 +509,7 @@ private fun DownloadItemRow(
                 modifier = Modifier
                     .width(136.dp)
                     .aspectRatio(16f / 9f)
+                    .clip(RoundedCornerShape(10.dp))
                     .background(MonochromeColors.Smoke),
                 contentAlignment = Alignment.Center
             ) {
@@ -549,6 +571,15 @@ private fun DownloadItemRow(
                 }
             }
 
+            if (isReady) {
+                IconButton(onClick = onExportToDevice) {
+                    Icon(
+                        imageVector = Icons.Rounded.SaveAlt,
+                        contentDescription = "Move to device storage",
+                        tint = MonochromeColors.PureLight
+                    )
+                }
+            }
             IconButton(onClick = onDelete) {
                 Icon(
                     imageVector = Icons.Rounded.DeleteOutline,
@@ -584,6 +615,7 @@ private fun HistoryItemRow(
                 modifier = Modifier
                     .width(136.dp)
                     .aspectRatio(16f / 9f)
+                    .clip(RoundedCornerShape(10.dp))
                     .background(MonochromeColors.Smoke)
             ) {
                 AsyncImage(

@@ -43,12 +43,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Subscriptions
 import androidx.compose.material3.Icon
@@ -60,6 +62,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -82,8 +85,10 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import coil3.compose.AsyncImage
+import com.glasstube.app.GlassTubeApplication
 import com.glasstube.app.data.account.AccountSession
 import com.glasstube.app.data.extractor.VideoItem
+import com.glasstube.app.shorts.ShortsScreen
 import com.glasstube.app.ui.AppTab
 import com.glasstube.app.ui.MainViewModel
 import com.glasstube.app.ui.screens.AccountSheet
@@ -98,6 +103,7 @@ import com.glasstube.app.ui.screens.SaveToPlaylistDialog
 import com.glasstube.app.ui.screens.SearchScreen
 import com.glasstube.app.ui.screens.SettingsScreen
 import com.glasstube.app.ui.screens.SubscriptionsScreen
+import com.glasstube.app.ui.screens.VideoCommentsPanel
 import com.glasstube.app.ui.screens.YouTubeSignInSheet
 import com.glasstube.app.ui.theme.AmbientMonochromeBackdrop
 import com.glasstube.app.ui.theme.ClearGlassCircleButton
@@ -108,6 +114,7 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -215,6 +222,8 @@ private fun GlassTubeRoot(
     val selectedTab by viewModel.selectedTab.collectAsState()
     val appSettings by viewModel.appSettings.collectAsState()
     val homeState by viewModel.homeState.collectAsState()
+    val shortsState by viewModel.shortsState.collectAsState()
+    val shortCommentsUrl by viewModel.shortCommentsVideoUrl.collectAsState()
     val searchState by viewModel.searchState.collectAsState()
     val accountState by viewModel.accountState.collectAsState()
     val isSettingsOpen by viewModel.isSettingsOpen.collectAsState()
@@ -226,6 +235,7 @@ private fun GlassTubeRoot(
     val subsFeedState by viewModel.subscriptionsFeedState.collectAsState()
     val watchHistory by viewModel.watchHistory.collectAsState()
     val downloads by viewModel.downloads.collectAsState()
+    val downloadExportStatus by viewModel.downloadExportStatus.collectAsState()
     val playlists by viewModel.playlists.collectAsState()
     val playlistItems by viewModel.playlistItems.collectAsState()
     val channelState by viewModel.channelState.collectAsState()
@@ -236,6 +246,8 @@ private fun GlassTubeRoot(
     val mediaController by viewModel.playerManager.controllerFlow.collectAsState()
 
     val hazeState = rememberHazeState()
+    val homeListState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
     val view = LocalView.current
     var showStartupSplash by rememberSaveable { mutableStateOf(true) }
 
@@ -270,11 +282,13 @@ private fun GlassTubeRoot(
             searchState.isOpen ||
             accountState.isOpen ||
             accountState.isYouTubeSignInOpen ||
+            shortCommentsUrl != null ||
             isSettingsOpen ||
             activePlaylist != null
     ) {
         when {
             accountState.isYouTubeSignInOpen -> viewModel.closeYouTubeSignIn()
+            shortCommentsUrl != null -> viewModel.closeShortComments()
             playerState.isFullscreen -> viewModel.playerManager.setFullscreen(false)
             playerState.isExpanded -> viewModel.playerManager.setExpanded(false)
             isSettingsOpen -> viewModel.closeSettings()
@@ -309,6 +323,32 @@ private fun GlassTubeRoot(
                         onLoadMore = viewModel::loadMoreHome,
                         onVideoClick = viewModel::playVideo,
                         onChannelClick = viewModel::openChannel,
+                        listState = homeListState,
+                        onSaveToPlaylist = viewModel::openSaveToPlaylist
+                    )
+                }
+
+                AppTab.SHORTS -> {
+                    val isShortsActive = selectedTab == AppTab.SHORTS &&
+                        !playerState.isExpanded &&
+                        !channelState.isOpen &&
+                        !accountState.isOpen &&
+                        !accountState.isYouTubeSignInOpen &&
+                        !searchState.isOpen &&
+                        !isSettingsOpen &&
+                        shortCommentsUrl == null
+                    ShortsScreen(
+                        items = shortsState.items,
+                        isLoading = shortsState.isLoading,
+                        errorMessage = shortsState.errorMessage,
+                        isTabActive = isShortsActive,
+                        likedVideoUrls = likedVideoUrls,
+                        shortsRepository = viewModel.shortsRepository,
+                        onLoadMore = { viewModel.loadShortsFeed(reset = false) },
+                        onRefresh = { viewModel.loadShortsFeed(reset = true) },
+                        onToggleLike = viewModel::toggleLikeVideo,
+                        onOpenChannel = viewModel::openChannel,
+                        onOpenComments = viewModel::openShortComments,
                         onSaveToPlaylist = viewModel::openSaveToPlaylist
                     )
                 }
@@ -334,6 +374,7 @@ private fun GlassTubeRoot(
                         history = watchHistory,
                         playlists = playlists,
                         playlistItems = playlistItems,
+                        exportStatusMessage = downloadExportStatus,
                         topContentPadding = topPad,
                         bottomContentPadding = bottomPad,
                         onOpenAccount = viewModel::openAccountSheet,
@@ -342,6 +383,7 @@ private fun GlassTubeRoot(
                         onOpenPlaylist = viewModel::openPlaylist,
                         onOpenCreatePlaylist = viewModel::openCreatePlaylist,
                         onPlayOffline = viewModel::playOffline,
+                        onExportDownload = viewModel::exportDownloadToDevice,
                         onDeleteDownload = viewModel::deleteDownload,
                         onPlayHistoryVideo = viewModel::playVideo,
                         onDeleteHistoryItem = viewModel::deleteHistoryItem,
@@ -408,7 +450,21 @@ private fun GlassTubeRoot(
                 selectedTab = selectedTab,
                 hazeState = hazeState,
                 refractionMultiplier = appSettings.edgeRefractionLevel,
-                onSelectTab = viewModel::selectTab
+                onSelectTab = { tappedTab ->
+                    if (tappedTab == AppTab.HOME && selectedTab == AppTab.HOME) {
+                        val atTop = homeListState.firstVisibleItemIndex == 0 &&
+                            homeListState.firstVisibleItemScrollOffset < 24
+                        if (!atTop) {
+                            coroutineScope.launch {
+                                homeListState.animateScrollToItem(0)
+                            }
+                        } else {
+                            viewModel.refreshHome()
+                        }
+                    } else {
+                        viewModel.selectTab(tappedTab)
+                    }
+                }
             )
         }
 
@@ -448,6 +504,7 @@ private fun GlassTubeRoot(
                 onSyncYouTube = viewModel::syncYouTubeNow,
                 onDisconnectYouTube = viewModel::disconnectYouTubeAccount,
                 onOpenYourChannel = viewModel::openYourChannel,
+                onSwitchYouTubeChannel = viewModel::switchYouTubeChannel,
                 onUpdateProfile = viewModel::updateLocalProfile,
                 onCreateProfile = viewModel::createLocalProfile,
                 onSwitchProfile = viewModel::switchLocalProfile,
@@ -492,6 +549,9 @@ private fun GlassTubeRoot(
             SettingsScreen(
                 state = appSettings,
                 onSelectAppIcon = viewModel::selectAppIcon,
+                onUploadCustomIcon = viewModel::uploadCustomAppIcon,
+                onClearCustomIcon = viewModel::clearCustomAppIcon,
+                onPinCustomIconShortcut = { viewModel.pinCustomIconShortcut() },
                 onSelectDefaultQuality = viewModel::setDefaultQuality,
                 onSelectSkipSeconds = viewModel::setSkipSeconds,
                 onToggleAutoPip = viewModel::setAutoPip,
@@ -517,6 +577,7 @@ private fun GlassTubeRoot(
                 playlists = playlists,
                 watchHistory = watchHistory,
                 onOpenPlaylist = viewModel::openPlaylist,
+                onLoadMoreVideos = viewModel::loadMoreChannelVideos,
                 onToggleSubscribe = viewModel::toggleSubscription,
                 onVideoClick = viewModel::playVideo,
                 onSaveToPlaylist = viewModel::openSaveToPlaylist,
@@ -573,6 +634,36 @@ private fun GlassTubeRoot(
             )
         }
 
+        // Shorts Comments Overlay Sheet
+        AnimatedVisibility(
+            visible = shortCommentsUrl != null,
+            enter = slideInVertically { it / 2 } + fadeIn(),
+            exit = slideOutVertically { it / 2 } + fadeOut()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xB8000000))
+                    .clickable(onClick = viewModel::closeShortComments)
+                    .padding(bottom = 24.dp),
+                contentAlignment = Alignment.BottomCenter
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = false, onClick = {})
+                ) {
+                    VideoCommentsPanel(
+                        state = commentsState,
+                        isYouTubeConnected = accountState.youtubeAccount.isConnected,
+                        onCollapse = viewModel::closeShortComments,
+                        onPost = viewModel::postComment,
+                        onRequireSignIn = viewModel::openYouTubeSignIn
+                    )
+                }
+            }
+        }
+
         // In-App Smooth YouTube Sign-In WebView Sheet (auto-closes on authentication)
         AnimatedVisibility(
             visible = accountState.isYouTubeSignInOpen,
@@ -613,13 +704,19 @@ private fun GlassTubeRoot(
             enter = fadeIn(tween(240)),
             exit = fadeOut(tween(420))
         ) {
-            PixcleTubeStartupSplash(onDismiss = { showStartupSplash = false })
+            PixcleTubeStartupSplash(
+                customIconPath = appSettings.customIconPath,
+                onDismiss = { showStartupSplash = false }
+            )
         }
     }
 }
 
 @Composable
-private fun PixcleTubeStartupSplash(onDismiss: () -> Unit) {
+private fun PixcleTubeStartupSplash(
+    customIconPath: String = "",
+    onDismiss: () -> Unit
+) {
     val logoScale = remember { Animatable(0.80f) }
     val contentAlpha = remember { Animatable(0f) }
 
@@ -672,14 +769,23 @@ private fun PixcleTubeStartupSplash(onDismiss: () -> Unit) {
                         .border(1.2.dp, MonochromeColors.SpecularBright, RoundedCornerShape(24.dp)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Canvas(modifier = Modifier.size(56.dp)) {
-                        val u = size.width / 12f
-                        val fg = Color(0xFFF5F5F7)
-                        val cut = Color(0xFF060608)
-                        drawRect(fg, Offset(1.5f * u, 2.5f * u), Size(9f * u, 7f * u))
-                        drawRect(cut, Offset(4.8f * u, 4.1f * u), Size(1.1f * u, 3.8f * u))
-                        drawRect(cut, Offset(5.9f * u, 4.7f * u), Size(1.1f * u, 2.6f * u))
-                        drawRect(cut, Offset(7.0f * u, 5.4f * u), Size(1.1f * u, 1.2f * u))
+                    if (customIconPath.isNotBlank()) {
+                        AsyncImage(
+                            model = customIconPath,
+                            contentDescription = "PixcleTube Logo",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Canvas(modifier = Modifier.size(56.dp)) {
+                            val u = size.width / 12f
+                            val fg = Color(0xFFF5F5F7)
+                            val cut = Color(0xFF060608)
+                            drawRect(fg, Offset(1.5f * u, 2.5f * u), Size(9f * u, 7f * u))
+                            drawRect(cut, Offset(4.8f * u, 4.1f * u), Size(1.1f * u, 3.8f * u))
+                            drawRect(cut, Offset(5.9f * u, 4.7f * u), Size(1.1f * u, 2.6f * u))
+                            drawRect(cut, Offset(7.0f * u, 5.4f * u), Size(1.1f * u, 1.2f * u))
+                        }
                     }
                 }
             }
@@ -788,6 +894,13 @@ private fun LiquidGlassBottomBar(
             icon = Icons.Rounded.Home,
             selected = selectedTab == AppTab.HOME,
             onClick = { onSelectTab(AppTab.HOME) },
+            modifier = Modifier.weight(1f)
+        )
+        BottomTabItem(
+            tab = AppTab.SHORTS,
+            icon = Icons.Rounded.PlayCircle,
+            selected = selectedTab == AppTab.SHORTS,
+            onClick = { onSelectTab(AppTab.SHORTS) },
             modifier = Modifier.weight(1f)
         )
         BottomTabItem(

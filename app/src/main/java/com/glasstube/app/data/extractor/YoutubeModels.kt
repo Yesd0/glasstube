@@ -1,6 +1,7 @@
 package com.glasstube.app.data.extractor
 
 import org.schabi.newpipe.extractor.Page
+import org.schabi.newpipe.extractor.linkhandler.ListLinkHandler
 
 data class VideoItem(
     val url: String,
@@ -107,7 +108,11 @@ data class ChannelDetails(
     val description: String,
     val videos: List<VideoItem>,
     val liveStreams: List<VideoItem> = emptyList(),
-    val pastLiveStreams: List<VideoItem> = emptyList()
+    val pastLiveStreams: List<VideoItem> = emptyList(),
+    val videosTabHandler: ListLinkHandler? = null,
+    val videosNextPage: Page? = null,
+    val liveTabHandler: ListLinkHandler? = null,
+    val liveNextPage: Page? = null
 )
 
 data class VideoCommentItem(

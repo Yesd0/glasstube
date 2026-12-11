@@ -19,12 +19,25 @@ import org.json.JSONObject
 import java.security.MessageDigest
 import java.util.UUID
 
+data class YouTubeChannelOption(
+    val id: String,
+    val displayName: String,
+    val handle: String,
+    val avatarUrl: String,
+    val pageId: String,
+    val authUser: String = "0",
+    val isSelected: Boolean = false
+)
+
 data class YouTubeAccountInfo(
     val isConnected: Boolean = false,
     val displayName: String = "",
     val handle: String = "",
     val avatarUrl: String = "",
     val channelUrl: String = "",
+    val selectedPageId: String = "",
+    val selectedAuthUser: String = "0",
+    val availableChannels: List<YouTubeChannelOption> = emptyList(),
     val lastSyncedAtMs: Long = 0L
 )
 
@@ -106,15 +119,25 @@ class YouTubeWebRepository(context: Context) {
         }
     }
 
+    private fun getActivePageId(): String = prefs.getString(KEY_SELECTED_PAGE_ID, "").orEmpty()
+
+    private fun getActiveAuthUser(): String = prefs.getString(KEY_SELECTED_AUTH_USER, "0").orEmpty().ifBlank { "0" }
+
     private fun loadAccountInfo(): YouTubeAccountInfo {
         val connected = prefs.getBoolean(KEY_CONNECTED, false) && hasValidAuthCookies()
         if (!connected) return YouTubeAccountInfo()
+        val channels = decodeChannelsJson(prefs.getString(KEY_CHANNELS_JSON, "").orEmpty())
+        val pageId = getActivePageId()
+        val authUser = getActiveAuthUser()
         return YouTubeAccountInfo(
             isConnected = true,
             displayName = prefs.getString(KEY_DISPLAY_NAME, "").orEmpty(),
             handle = prefs.getString(KEY_HANDLE, "").orEmpty(),
             avatarUrl = prefs.getString(KEY_AVATAR_URL, "").orEmpty(),
             channelUrl = prefs.getString(KEY_CHANNEL_URL, "").orEmpty(),
+            selectedPageId = pageId,
+            selectedAuthUser = authUser,
+            availableChannels = channels,
             lastSyncedAtMs = prefs.getLong(KEY_LAST_SYNCED_MS, 0L)
         )
     }
@@ -126,6 +149,9 @@ class YouTubeWebRepository(context: Context) {
             .putString(KEY_HANDLE, info.handle)
             .putString(KEY_AVATAR_URL, info.avatarUrl)
             .putString(KEY_CHANNEL_URL, info.channelUrl)
+            .putString(KEY_SELECTED_PAGE_ID, info.selectedPageId)
+            .putString(KEY_SELECTED_AUTH_USER, info.selectedAuthUser.ifBlank { "0" })
+            .putString(KEY_CHANNELS_JSON, encodeChannelsJson(info.availableChannels))
             .putLong(KEY_LAST_SYNCED_MS, info.lastSyncedAtMs)
             .apply()
         _accountInfo.value = info
@@ -146,16 +172,213 @@ class YouTubeWebRepository(context: Context) {
                 if (resolvedChannelUrl.isBlank()) {
                     resolvedChannelUrl = resolveOwnChannelUrlFromBrowse()
                 }
+                val channels = fetchAvailableChannelsInternal(
+                    fallbackName = parsed.displayName,
+                    fallbackHandle = parsed.handle,
+                    fallbackAvatar = parsed.avatarUrl
+                )
                 val finalInfo = parsed.copy(
                     isConnected = true,
                     displayName = parsed.displayName.ifBlank { "YouTube Account" },
                     channelUrl = resolvedChannelUrl,
+                    selectedPageId = getActivePageId(),
+                    selectedAuthUser = getActiveAuthUser(),
+                    availableChannels = channels,
                     lastSyncedAtMs = System.currentTimeMillis()
                 )
                 persistAccountInfo(finalInfo)
                 finalInfo
             }
         }
+
+    suspend fun switchChannel(channel: YouTubeChannelOption): Result<YouTubeAccountInfo> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                if (!hasValidAuthCookies()) error("Sign in to YouTube first")
+                prefs.edit()
+                    .putString(KEY_SELECTED_PAGE_ID, channel.pageId)
+                    .putString(KEY_SELECTED_AUTH_USER, channel.authUser.ifBlank { "0" })
+                    .apply()
+
+                val menuJson = postInnertube("account/account_menu", JSONObject(), requireAuth = true)
+                val parsed = menuJson?.let { parseAccountMenu(it) }
+                var resolvedChannelUrl = parsed?.channelUrl.orEmpty()
+                if (resolvedChannelUrl.isBlank()) {
+                    resolvedChannelUrl = resolveOwnChannelUrlFromBrowse()
+                }
+                val currentList = _accountInfo.value.availableChannels.map {
+                    it.copy(isSelected = it.id == channel.id)
+                }
+                val info = YouTubeAccountInfo(
+                    isConnected = true,
+                    displayName = parsed?.displayName?.ifBlank { channel.displayName } ?: channel.displayName,
+                    handle = parsed?.handle?.ifBlank { channel.handle } ?: channel.handle,
+                    avatarUrl = parsed?.avatarUrl?.ifBlank { channel.avatarUrl } ?: channel.avatarUrl,
+                    channelUrl = resolvedChannelUrl,
+                    selectedPageId = channel.pageId,
+                    selectedAuthUser = channel.authUser.ifBlank { "0" },
+                    availableChannels = currentList,
+                    lastSyncedAtMs = System.currentTimeMillis()
+                )
+                persistAccountInfo(info)
+                info
+            }
+        }
+
+    private fun fetchAvailableChannelsInternal(
+        fallbackName: String,
+        fallbackHandle: String,
+        fallbackAvatar: String
+    ): List<YouTubeChannelOption> {
+        val collected = linkedMapOf<String, YouTubeChannelOption>()
+
+        val listResp = runCatching {
+            postInnertube(
+                "account/accounts_list",
+                JSONObject().put(
+                    "accountReadMask",
+                    JSONObject()
+                        .put("returnOwner", true)
+                        .put("returnBrandAccounts", true)
+                ),
+                requireAuth = true
+            )
+        }.getOrNull()
+        if (listResp != null) {
+            collectAccountItems(listResp, collected)
+        }
+
+        if (collected.size <= 1) {
+            val switcherHtml = fetchUrlText("$YOUTUBE_ORIGIN/channel_switcher?next=%2F&hl=en", withCookies = true)
+            val initJson = switcherHtml?.let {
+                extractJsonObjectAfterMarker(it, "var ytInitialData = ")
+                    ?: extractJsonObjectAfterMarker(it, "ytInitialData = ")
+            }
+            if (initJson != null) {
+                collectAccountItems(initJson, collected)
+            }
+        }
+
+        val pageId = getActivePageId()
+        val authUser = getActiveAuthUser()
+        val result = collected.values.map { item ->
+            val selected = if (pageId.isNotBlank()) item.pageId == pageId else item.isSelected
+            item.copy(isSelected = selected)
+        }.toMutableList()
+
+        if (result.isEmpty() && fallbackName.isNotBlank()) {
+            result += YouTubeChannelOption(
+                id = "default_0",
+                displayName = fallbackName,
+                handle = fallbackHandle,
+                avatarUrl = fallbackAvatar,
+                pageId = pageId,
+                authUser = authUser,
+                isSelected = true
+            )
+        }
+        return result
+    }
+
+    private fun collectAccountItems(
+        node: Any?,
+        out: MutableMap<String, YouTubeChannelOption>
+    ) {
+        when (node) {
+            is JSONObject -> {
+                val renderer = node.optJSONObject("accountItemRenderer")
+                if (renderer != null) {
+                    val name = renderer.optJSONObject("accountName")?.let { readTextObj(it) }.orEmpty().trim()
+                    val byline = renderer.optJSONObject("accountByline")?.let { readTextObj(it) }.orEmpty().trim()
+                    val avatar = renderer.optJSONObject("accountPhoto")?.let { bestThumbnail(it) }.orEmpty()
+                    val isSelected = renderer.optBoolean("isSelected", false)
+
+                    var pageId = ""
+                    var authUser = "0"
+                    val tokens = renderer.optJSONObject("serviceEndpoint")
+                        ?.optJSONObject("selectActiveIdentityEndpoint")
+                        ?.optJSONArray("supportedTokens")
+                    if (tokens != null) {
+                        for (t in 0 until tokens.length()) {
+                            val tokObj = tokens.optJSONObject(t) ?: continue
+                            val pTok = tokObj.optJSONObject("pageIdToken")?.optString("pageId")
+                            if (!pTok.isNullOrBlank()) pageId = pTok
+                            val uTok = tokObj.optJSONObject("accountSigninToken")?.optString("signinUrl")
+                            if (!uTok.isNullOrBlank()) {
+                                val au = runCatching { Uri.parse(uTok).getQueryParameter("authuser") }.getOrNull()
+                                if (!au.isNullOrBlank()) authUser = au
+                            }
+                        }
+                    }
+
+                    if (name.isNotBlank()) {
+                        val key = "${pageId}_${authUser}_$name"
+                        out.putIfAbsent(
+                            key,
+                            YouTubeChannelOption(
+                                id = key,
+                                displayName = name,
+                                handle = byline,
+                                avatarUrl = avatar,
+                                pageId = pageId,
+                                authUser = authUser,
+                                isSelected = isSelected
+                            )
+                        )
+                    }
+                }
+                val keys = node.keys()
+                while (keys.hasNext()) {
+                    collectAccountItems(node.opt(keys.next()), out)
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until node.length()) {
+                    collectAccountItems(node.opt(i), out)
+                }
+            }
+        }
+    }
+
+    private fun encodeChannelsJson(list: List<YouTubeChannelOption>): String {
+        val arr = JSONArray()
+        list.forEach { c ->
+            arr.put(
+                JSONObject()
+                    .put("id", c.id)
+                    .put("displayName", c.displayName)
+                    .put("handle", c.handle)
+                    .put("avatarUrl", c.avatarUrl)
+                    .put("pageId", c.pageId)
+                    .put("authUser", c.authUser)
+                    .put("isSelected", c.isSelected)
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeChannelsJson(raw: String): List<YouTubeChannelOption> {
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    add(
+                        YouTubeChannelOption(
+                            id = o.optString("id"),
+                            displayName = o.optString("displayName"),
+                            handle = o.optString("handle"),
+                            avatarUrl = o.optString("avatarUrl"),
+                            pageId = o.optString("pageId"),
+                            authUser = o.optString("authUser", "0"),
+                            isSelected = o.optBoolean("isSelected", false)
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
 
     suspend fun refreshAccountInfo(): Result<YouTubeAccountInfo> = withContext(Dispatchers.IO) {
         val cookies = getEffectiveCookies()
@@ -425,7 +648,11 @@ class YouTubeWebRepository(context: Context) {
             reqBuilder.header("Cookie", cookies)
             buildSapisidAuthHeader(cookies)?.let { auth ->
                 reqBuilder.header("Authorization", auth)
-                reqBuilder.header("X-Goog-AuthUser", "0")
+                reqBuilder.header("X-Goog-AuthUser", getActiveAuthUser())
+                val pageId = getActivePageId()
+                if (pageId.isNotBlank()) {
+                    reqBuilder.header("X-Goog-PageId", pageId)
+                }
             }
         }
 
@@ -797,6 +1024,9 @@ class YouTubeWebRepository(context: Context) {
         private const val KEY_HANDLE = "yt_web_handle"
         private const val KEY_AVATAR_URL = "yt_web_avatar_url"
         private const val KEY_CHANNEL_URL = "yt_web_channel_url"
+        private const val KEY_SELECTED_PAGE_ID = "yt_web_page_id"
+        private const val KEY_SELECTED_AUTH_USER = "yt_web_auth_user"
+        private const val KEY_CHANNELS_JSON = "yt_web_channels_json"
         private const val KEY_LAST_SYNCED_MS = "yt_web_last_synced_ms"
 
         const val YOUTUBE_ORIGIN = "https://www.youtube.com"

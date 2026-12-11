@@ -85,7 +85,7 @@ fun SearchScreen(
         derivedStateOf {
             val lastVisible = resultsListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
             val total = resultsListState.layoutInfo.totalItemsCount
-            total > 0 && lastVisible >= total - 3
+            total > 0 && lastVisible >= total - 5
         }
     }
 
@@ -95,8 +95,8 @@ fun SearchScreen(
         }
     }
 
-    LaunchedEffect(shouldLoadMore, state.nextPage) {
-        if (shouldLoadMore && state.nextPage != null && !state.isLoading && !state.isLoadingMore) {
+    LaunchedEffect(shouldLoadMore, state.videos.size, state.nextPage, state.isLoading, state.isLoadingMore) {
+        if (shouldLoadMore && !state.activeQuery.isNullOrBlank() && !state.isLoading && !state.isLoadingMore) {
             onLoadMore()
         }
     }

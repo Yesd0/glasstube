@@ -59,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.glasstube.app.data.account.AccountSession
+import com.glasstube.app.data.account.YouTubeChannelOption
 import com.glasstube.app.ui.AccountUiState
 import com.glasstube.app.ui.theme.AmbientMonochromeBackdrop
 import com.glasstube.app.ui.theme.FrostedGlassCard
@@ -76,6 +77,7 @@ fun AccountSheet(
     onSyncYouTube: () -> Unit,
     onDisconnectYouTube: () -> Unit,
     onOpenYourChannel: () -> Unit,
+    onSwitchYouTubeChannel: (YouTubeChannelOption) -> Unit = {},
     onUpdateProfile: (String, String, String) -> Unit,
     onCreateProfile: (String, String, String) -> Unit,
     onSwitchProfile: (String) -> Unit,
@@ -283,6 +285,76 @@ fun AccountSheet(
                                 icon = Icons.Rounded.Logout,
                                 onClick = onDisconnectYouTube
                             )
+                        }
+
+                        if (yt.availableChannels.size > 1) {
+                            Text(
+                                text = "Switch YouTube Channel (${yt.availableChannels.size})",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MonochromeColors.Silver
+                            )
+                            yt.availableChannels.forEach { channel ->
+                                val isCurrent = channel.isSelected ||
+                                    (yt.selectedPageId.isNotBlank() && channel.pageId == yt.selectedPageId)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(if (isCurrent) MonochromeColors.GlassFillLow else Color.Transparent)
+                                        .border(
+                                            width = 1.dp,
+                                            color = if (isCurrent) MonochromeColors.SpecularBright else MonochromeColors.SpecularDim,
+                                            shape = RoundedCornerShape(14.dp)
+                                        )
+                                        .clickable { onSwitchYouTubeChannel(channel) }
+                                        .padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(MonochromeColors.Graphite),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (channel.avatarUrl.isNotBlank()) {
+                                            AsyncImage(
+                                                model = channel.avatarUrl,
+                                                contentDescription = channel.displayName,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Rounded.AccountCircle,
+                                                contentDescription = null,
+                                                tint = MonochromeColors.PureLight
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = channel.displayName,
+                                            style = MaterialTheme.typography.titleSmall
+                                        )
+                                        if (channel.handle.isNotBlank()) {
+                                            Text(
+                                                text = channel.handle,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MonochromeColors.Silver
+                                            )
+                                        }
+                                    }
+                                    if (isCurrent) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CheckCircle,
+                                            contentDescription = "Active channel",
+                                            tint = MonochromeColors.PureLight
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

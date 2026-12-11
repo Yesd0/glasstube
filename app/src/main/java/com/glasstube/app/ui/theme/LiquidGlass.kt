@@ -101,18 +101,21 @@ fun Modifier.liquidGlassOverlay(
     hazeState: HazeState,
     shape: Shape = RoundedCornerShape(24.dp),
     borderWidth: Dp = 1.dp,
-    edgeRefractionWidth: Dp = 18.dp,
+    edgeRefractionWidth: Dp = 16.dp,
     refractionMultiplier: Float = 1.0f
 ): Modifier {
     val clampedScale = refractionMultiplier.coerceIn(0.4f, 1.4f)
+    val safeEdgeWidth = (edgeRefractionWidth * (0.65f + clampedScale * 0.25f)).coerceIn(4.dp, 18.dp)
+    val safeDisplacement = (10.dp + 7.dp * clampedScale).coerceIn(4.dp, 20.dp)
+    val safeStrength = (0.35f + clampedScale * 0.42f).coerceIn(0.25f, 0.94f)
     val style = GlassStyle.clear.then {
         tint(Color.Transparent)
         optics(
             GlassOptics.clear.copy(
                 blurRadius = OpticalSizeValue.Fixed(1.5.dp),
-                refractionProfile = RefractionProfile.Edge(edgeRefractionWidth * clampedScale),
-                refractionStrength = (0.98f * clampedScale).coerceIn(0.3f, 1.25f),
-                refractionDisplacement = 22.dp * clampedScale
+                refractionProfile = RefractionProfile.Edge(safeEdgeWidth),
+                refractionStrength = safeStrength,
+                refractionDisplacement = safeDisplacement
             )
         )
     }

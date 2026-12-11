@@ -2,10 +2,26 @@ package com.glasstube.app.data.local
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.RectF
+import android.net.Uri
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
 
 enum class AppIconOption(
     val id: String,
@@ -41,6 +57,7 @@ enum class AppIconOption(
 
 data class AppSettingsState(
     val selectedIconId: String = AppIconOption.PIXEL_MONO.id,
+    val customIconPath: String = "",
     val defaultQualityLabel: String = "Auto",
     val skipSeconds: Int = 10,
     val autoPip: Boolean = true,
@@ -63,6 +80,8 @@ class AppSettingsRepository(context: Context) {
     private fun loadState(): AppSettingsState = AppSettingsState(
         selectedIconId = prefs.getString(KEY_ICON, AppIconOption.PIXEL_MONO.id)
             ?: AppIconOption.PIXEL_MONO.id,
+        customIconPath = prefs.getString(KEY_CUSTOM_ICON, "").orEmpty()
+            .takeIf { it.isNotBlank() && File(it).exists() }.orEmpty(),
         defaultQualityLabel = prefs.getString(KEY_QUALITY, "Auto") ?: "Auto",
         skipSeconds = prefs.getInt(KEY_SKIP_SECONDS, 10),
         autoPip = prefs.getBoolean(KEY_AUTO_PIP, true),
@@ -115,9 +134,70 @@ class AppSettingsRepository(context: Context) {
         _state.value = _state.value.copy(edgeRefractionLevel = clamped)
     }
 
+    suspend fun saveCustomIconFromUri(uri: Uri): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val outFile = File(appContext.filesDir, "custom_app_icon.png")
+            appContext.contentResolver.openInputStream(uri)?.use { input ->
+                val raw = BitmapFactory.decodeStream(input)
+                    ?: error("Could not read selected image.")
+                val size = 256
+                val minDim = minOf(raw.width, raw.height).coerceAtLeast(1)
+                val cropX = (raw.width - minDim) / 2
+                val cropY = (raw.height - minDim) / 2
+                val square = Bitmap.createBitmap(raw, cropX, cropY, minDim, minDim)
+                val scaled = Bitmap.createScaledBitmap(square, size, size, true)
+
+                val rounded = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(rounded)
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+                val rect = RectF(0f, 0f, size.toFloat(), size.toFloat())
+                canvas.drawRoundRect(rect, size * 0.22f, size * 0.22f, paint)
+                paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+                canvas.drawBitmap(scaled, 0f, 0f, paint)
+
+                FileOutputStream(outFile).use { fos ->
+                    rounded.compress(Bitmap.CompressFormat.PNG, 100, fos)
+                }
+                if (square !== raw) square.recycle()
+                if (scaled !== square) scaled.recycle()
+                rounded.recycle()
+                raw.recycle()
+            } ?: error("Unable to open image.")
+
+            val savedPath = outFile.absolutePath
+            prefs.edit().putString(KEY_CUSTOM_ICON, savedPath).apply()
+            _state.value = _state.value.copy(customIconPath = savedPath)
+            savedPath
+        }
+    }
+
+    fun clearCustomIcon() {
+        prefs.getString(KEY_CUSTOM_ICON, null)?.let { runCatching { File(it).delete() } }
+        prefs.edit().remove(KEY_CUSTOM_ICON).apply()
+        _state.value = _state.value.copy(customIconPath = "")
+    }
+
+    fun pinCustomIconShortcut(): Boolean {
+        val path = _state.value.customIconPath
+        if (path.isBlank() || !File(path).exists()) return false
+        if (!ShortcutManagerCompat.isRequestPinShortcutSupported(appContext)) return false
+        val bmp = BitmapFactory.decodeFile(path) ?: return false
+        val launchIntent = appContext.packageManager.getLaunchIntentForPackage(appContext.packageName)
+            ?.apply { action = Intent.ACTION_MAIN }
+            ?: return false
+        val shortcut = ShortcutInfoCompat.Builder(appContext, "pixcletube_custom_icon")
+            .setShortLabel("PixcleTube")
+            .setLongLabel("PixcleTube")
+            .setIcon(IconCompat.createWithBitmap(bmp))
+            .setIntent(launchIntent)
+            .build()
+        return ShortcutManagerCompat.requestPinShortcut(appContext, shortcut, null)
+    }
+
     companion object {
         private const val PREFS_NAME = "glasstube_app_settings"
         private const val KEY_ICON = "selected_icon"
+        private const val KEY_CUSTOM_ICON = "custom_icon_path"
         private const val KEY_QUALITY = "default_quality"
         private const val KEY_SKIP_SECONDS = "skip_seconds"
         private const val KEY_AUTO_PIP = "auto_pip"

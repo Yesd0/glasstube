@@ -320,12 +320,15 @@ class YoutubeRepository(
         )
         val related = mapInfoItems(info.relatedItems.orEmpty()).videos
 
+        val resolvedChannelAvatar = bestImageUrl(info.uploaderAvatars)
+        ChannelAvatarCache.put(info.uploaderUrl.orEmpty(), resolvedChannelAvatar)
+
         VideoDetails(
             url = info.url.ifBlank { videoUrl },
             title = info.name.orEmpty(),
             channelName = info.uploaderName.orEmpty(),
             channelUrl = info.uploaderUrl.orEmpty(),
-            channelAvatarUrl = bestImageUrl(info.uploaderAvatars),
+            channelAvatarUrl = resolvedChannelAvatar,
             subscriberCount = info.uploaderSubscriberCount,
             viewCount = info.viewCount,
             likeCount = info.likeCount,
@@ -355,19 +358,40 @@ class YoutubeRepository(
             tab.contentFilters.contains(ChannelTabs.LIVESTREAMS)
         }
 
+        val channelAvatar = bestImageUrl(channelInfo.avatars)
+        val resolvedChannelUrl = channelInfo.url.ifBlank { channelUrl }
+        ChannelAvatarCache.put(resolvedChannelUrl, channelAvatar)
+
+        var videosNextPage: Page? = null
         val videos = if (videosTab != null) {
             runCatching {
                 val tabInfo = ChannelTabInfo.getInfo(service, videosTab)
-                mapInfoItems(tabInfo.relatedItems.orEmpty()).videos
+                var pageVideos = mapInfoItems(tabInfo.relatedItems.orEmpty()).videos
+                    .map { if (it.channelAvatarUrl.isBlank()) it.copy(channelAvatarUrl = channelAvatar) else it }
+                var nextP = tabInfo.nextPage
+                if (nextP != null) {
+                    val more = runCatching { ChannelTabInfo.getMoreItems(service, videosTab, nextP) }.getOrNull()
+                    if (more != null) {
+                        val extra = mapInfoItems(more.items.orEmpty()).videos
+                            .map { if (it.channelAvatarUrl.isBlank()) it.copy(channelAvatarUrl = channelAvatar) else it }
+                        pageVideos = (pageVideos + extra).distinctBy { it.url }
+                        nextP = more.nextPage
+                    }
+                }
+                videosNextPage = nextP
+                pageVideos
             }.getOrDefault(emptyList())
         } else {
             emptyList()
         }
 
+        var liveNextPage: Page? = null
         val liveItems = if (liveTab != null) {
             runCatching {
                 val tabInfo = ChannelTabInfo.getInfo(service, liveTab)
+                liveNextPage = tabInfo.nextPage
                 mapInfoItems(tabInfo.relatedItems.orEmpty()).videos
+                    .map { if (it.channelAvatarUrl.isBlank()) it.copy(channelAvatarUrl = channelAvatar) else it }
             }.getOrDefault(emptyList())
         } else {
             emptyList()
@@ -378,15 +402,32 @@ class YoutubeRepository(
 
         ChannelDetails(
             name = channelInfo.name.orEmpty(),
-            url = channelInfo.url.ifBlank { channelUrl },
-            avatarUrl = bestImageUrl(channelInfo.avatars),
+            url = resolvedChannelUrl,
+            avatarUrl = channelAvatar,
             bannerUrl = bestImageUrl(channelInfo.banners),
             subscriberCount = channelInfo.subscriberCount,
             description = channelInfo.description.orEmpty(),
             videos = videos,
             liveStreams = liveNow,
-            pastLiveStreams = pastLive
+            pastLiveStreams = pastLive,
+            videosTabHandler = videosTab,
+            videosNextPage = videosNextPage,
+            liveTabHandler = liveTab,
+            liveNextPage = liveNextPage
         )
+    }
+
+    suspend fun fetchMoreChannelVideos(
+        tabHandler: ListLinkHandler,
+        page: Page,
+        fallbackAvatarUrl: String
+    ): Pair<List<VideoItem>, Page?> = withContext(Dispatchers.IO) {
+        ensureInitialized()
+        val service = ServiceList.YouTube
+        val more = ChannelTabInfo.getMoreItems(service, tabHandler, page)
+        val items = mapInfoItems(more.items.orEmpty()).videos
+            .map { if (it.channelAvatarUrl.isBlank()) it.copy(channelAvatarUrl = fallbackAvatarUrl) else it }
+        items to more.nextPage
     }
 
     suspend fun fetchVideoComments(videoUrl: String): List<VideoCommentItem> =
@@ -512,13 +553,19 @@ class YoutubeRepository(
                 is StreamInfoItem -> {
                     val itemUrl = item.url.orEmpty()
                     if (!item.isShortFormContent && !itemUrl.contains("/shorts/")) {
+                        val cUrl = item.uploaderUrl.orEmpty()
+                        val rawAvatar = bestImageUrl(item.uploaderAvatars)
+                        if (rawAvatar.isNotBlank()) {
+                            ChannelAvatarCache.put(cUrl, rawAvatar)
+                        }
+                        val cachedAvatar = rawAvatar.ifBlank { ChannelAvatarCache.get(cUrl) }
                         videos += VideoItem(
                             url = itemUrl,
                             title = item.name.orEmpty(),
                             channelName = item.uploaderName.orEmpty(),
-                            channelUrl = item.uploaderUrl.orEmpty(),
+                            channelUrl = cUrl,
                             thumbnailUrl = bestImageUrl(item.thumbnails),
-                            channelAvatarUrl = bestImageUrl(item.uploaderAvatars),
+                            channelAvatarUrl = cachedAvatar,
                             durationSeconds = item.duration,
                             viewCount = item.viewCount,
                             uploadedText = item.textualUploadDate.orEmpty(),
@@ -529,10 +576,13 @@ class YoutubeRepository(
                 }
 
                 is ChannelInfoItem -> {
+                    val cUrl = item.url.orEmpty()
+                    val cAvatar = bestImageUrl(item.thumbnails)
+                    ChannelAvatarCache.put(cUrl, cAvatar)
                     channels += ChannelSearchItem(
                         name = item.name.orEmpty(),
-                        url = item.url.orEmpty(),
-                        avatarUrl = bestImageUrl(item.thumbnails),
+                        url = cUrl,
+                        avatarUrl = cAvatar,
                         subscriberCount = item.subscriberCount,
                         description = item.description.orEmpty()
                     )

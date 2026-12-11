@@ -1,5 +1,8 @@
 package com.glasstube.app.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,8 +26,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AddToHomeScreen
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -35,13 +40,19 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
 import com.glasstube.app.data.local.AppIconOption
 import com.glasstube.app.data.local.AppSettingsState
 import com.glasstube.app.ui.theme.AmbientMonochromeBackdrop
@@ -54,6 +65,9 @@ import kotlin.math.roundToInt
 fun SettingsScreen(
     state: AppSettingsState,
     onSelectAppIcon: (AppIconOption) -> Unit,
+    onUploadCustomIcon: (Uri) -> Unit = {},
+    onClearCustomIcon: () -> Unit = {},
+    onPinCustomIconShortcut: () -> Unit = {},
     onSelectDefaultQuality: (String) -> Unit,
     onSelectSkipSeconds: (Int) -> Unit,
     onToggleAutoPip: (Boolean) -> Unit,
@@ -66,6 +80,16 @@ fun SettingsScreen(
 ) {
     val qualityChoices = listOf("Auto", "2160p", "1080p", "720p", "480p")
     val skipChoices = listOf(5, 10, 15, 30)
+    val customIconPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            onUploadCustomIcon(uri)
+        }
+    }
+    var refractionDraft by remember(state.edgeRefractionLevel) {
+        mutableFloatStateOf(state.edgeRefractionLevel)
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         AmbientMonochromeBackdrop()
@@ -142,6 +166,60 @@ fun SettingsScreen(
                                 )
                             }
                         }
+                    }
+
+                    HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
+
+                    Text("Custom App Icon Image", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "Upload any image from your device for PixcleTube's logo and pin it as a home-screen shortcut icon.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MonochromeColors.Silver
+                    )
+                    if (state.customIconPath.isNotBlank()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            AsyncImage(
+                                model = state.customIconPath,
+                                contentDescription = "Custom icon",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(52.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .border(1.dp, MonochromeColors.SpecularBright, RoundedCornerShape(14.dp))
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                MonochromeGlassPill(
+                                    label = "Add to Home Screen",
+                                    icon = Icons.Rounded.AddToHomeScreen,
+                                    selected = true,
+                                    onClick = onPinCustomIconShortcut
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    MonochromeGlassPill(
+                                        label = "Change",
+                                        icon = Icons.Rounded.PhotoLibrary,
+                                        onClick = { customIconPicker.launch("image/*") }
+                                    )
+                                    MonochromeGlassPill(
+                                        label = "Reset",
+                                        icon = Icons.Rounded.DeleteOutline,
+                                        onClick = onClearCustomIcon
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        MonochromeGlassPill(
+                            label = "Upload Icon from Device",
+                            icon = Icons.Rounded.PhotoLibrary,
+                            onClick = { customIconPicker.launch("image/*") }
+                        )
                     }
                 }
             }
@@ -252,13 +330,14 @@ fun SettingsScreen(
                     ) {
                         Text("Glass Edge Refraction", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            text = "${(state.edgeRefractionLevel * 100).roundToInt()}%",
+                            text = "${(refractionDraft * 100).roundToInt()}%",
                             style = MaterialTheme.typography.labelMedium
                         )
                     }
                     Slider(
-                        value = state.edgeRefractionLevel,
-                        onValueChange = onSetRefractionLevel,
+                        value = refractionDraft,
+                        onValueChange = { refractionDraft = it.coerceIn(0.4f, 1.4f) },
+                        onValueChangeFinished = { onSetRefractionLevel(refractionDraft) },
                         valueRange = 0.4f..1.4f,
                         colors = SliderDefaults.colors(
                             thumbColor = MonochromeColors.PureLight,
