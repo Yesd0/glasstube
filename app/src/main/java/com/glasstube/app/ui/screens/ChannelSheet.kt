@@ -402,10 +402,10 @@ fun ChannelSheet(
                                         url = item.videoUrl,
                                         title = item.title,
                                         channelName = item.channelName,
-                                        channelUrl = "",
+                                        channelUrl = item.channelUrl,
                                         thumbnailUrl = item.thumbnailUrl,
-                                        channelAvatarUrl = "",
-                                        durationSeconds = item.durationMs / 1000L,
+                                        channelAvatarUrl = item.channelAvatarUrl,
+                                        durationSeconds = item.durationSeconds,
                                         viewCount = -1L,
                                         uploadedText = "History",
                                         isLive = false

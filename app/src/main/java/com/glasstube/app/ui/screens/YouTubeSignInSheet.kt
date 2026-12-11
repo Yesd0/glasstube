@@ -279,7 +279,7 @@ fun YouTubeSignInSheet(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(MonochromeColors.Pitch.copy(alpha = 0.88f)),
+                            .background(MonochromeColors.Obsidian.copy(alpha = 0.88f)),
                         contentAlignment = Alignment.Center
                     ) {
                         FrostedGlassCard(modifier = Modifier.padding(24.dp)) {

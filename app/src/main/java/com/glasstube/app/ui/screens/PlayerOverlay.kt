@@ -1818,7 +1818,7 @@ private fun LiveChatMessageRow(msg: LiveChatMessage) {
                     Text(
                         text = msg.timestampText,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MonochromeColors.Mist
+                        color = MonochromeColors.Ash
                     )
                 }
             }
@@ -2015,7 +2015,7 @@ private fun ComposerInputRow(
             if (value.isEmpty()) {
                 Text(
                     text = placeholder,
-                    style = MaterialTheme.typography.bodySmall.copy(color = MonochromeColors.Mist)
+                    style = MaterialTheme.typography.bodySmall.copy(color = MonochromeColors.Ash)
                 )
             }
             BasicTextField(
@@ -2042,7 +2042,7 @@ private fun ComposerInputRow(
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.Send,
                     contentDescription = "Send",
-                    tint = if (value.isNotBlank()) MonochromeColors.PureLight else MonochromeColors.Mist,
+                    tint = if (value.isNotBlank()) MonochromeColors.PureLight else MonochromeColors.Ash,
                     modifier = Modifier.size(18.dp)
                 )
             }
