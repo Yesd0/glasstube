@@ -36,7 +36,7 @@ data class ShortStreamSource(
     val videoUrl: String,
     val audioUrl: String? = null,
     val isHls: Boolean = false,
-    val userAgent: String = IOS_UA
+    val userAgent: String = OkHttpDownloader.DEFAULT_USER_AGENT
 )
 
 data class ShortsFeedBatch(
