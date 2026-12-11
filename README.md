@@ -1,26 +1,96 @@
-# GlassTube
+<div align="center">
 
-A personal, native Android YouTube client built with **Kotlin**, **Jetpack Compose**, **Media3 (ExoPlayer + MediaSessionService)**, **Room**, **WorkManager**, and **NewPipeExtractor** — styled in a **Monochromatic Liquid Glass** design using **Haze**.
+# PixcleTube
 
-## Features
+**Monochromatic Liquid Glass Native Android YouTube Client**
 
-- **No Official API Key or Google Login Required:** Fetches explore/trending feeds, paginated search results, channel pages, and direct media streams via `NewPipeExtractor`.
-- **Native Adaptive Video & Quality Selector:** Uses Media3 `MergingMediaSource` to play adaptive HD video + audio streams as well as progressive and HLS live streams.
-- **Background Playback & Audio-Only Mode:** Runs inside a `MediaSessionService` foreground service for lockscreen/notification media controls, audio-only streaming, and Picture-in-Picture (PiP).
-- **Local Subscriptions & Watch History:** Stored privately on-device in Room (`glasstube.db`), including resume-where-you-left-off timestamps and a local subscriptions uploads feed.
-- **Offline Video & Audio Downloads:** Downloads video+audio or audio-only `.m4a`/`.webm` files in the background via WorkManager and plays them offline from the Library tab.
-- **Monochromatic Liquid Glass UI:** Obsidian background (`#000000`), muted monochrome surfaces, diagonal specular glass borders, and hardware-accelerated backdrop refraction via `dev.chrisbanes.haze`.
+Built with **Kotlin**, **Jetpack Compose**, **Media3 (ExoPlayer + MediaSessionService)**, **Room**, **WorkManager**, **NewPipeExtractor**, and **Haze**
 
-## Building the APK with GitHub Actions
+[![Build PixcleTube APK](https://github.com/Yesd0/glasstube/actions/workflows/build-apk.yml/badge.svg)](https://github.com/Yesd0/glasstube/actions/workflows/build-apk.yml)
+[![Latest Release](https://img.shields.io/github/v/release/Yesd0/glasstube?label=APK%20Release&color=111114)](https://github.com/Yesd0/glasstube/releases/latest)
+[![Platform](https://img.shields.io/badge/Platform-Android%208.0%2B-18181c)](https://developer.android.com)
+[![License: MIT](https://img.shields.io/badge/License-MIT-222228)](LICENSE)
 
-This repository includes [build-apk.yml](.github/workflows/build-apk.yml) to build `app-debug.apk` on GitHub Actions (`ubuntu-latest`) automatically on every push or manual workflow run:
+[Download Latest APK](https://github.com/Yesd0/glasstube/releases/latest) · [Actions Builds](https://github.com/Yesd0/glasstube/actions)
 
-1. Create a new repository on GitHub (private or public).
-2. Push this project directory to the `main` branch.
-3. Open the **Actions** tab on GitHub -> **Build GlassTube APK** -> wait for the run to finish -> download **`GlassTube-debug-apk`** from **Artifacts**, extract `app-debug.apk`, and install it on your Android device.
+</div>
 
-## Building Locally (Android Studio / Gradle)
+---
 
-1. Open this directory in **Android Studio** (or generate `gradlew` with `gradle wrapper` and run `./gradlew assembleDebug`).
-2. Requires Android SDK Platform 37.1 (`platforms;android-37.1`) and Build-Tools `37.0.0`.
-3. Output APK path: `app/build/outputs/apk/debug/app-debug.apk`.
+## Screenshots
+
+| Home Feed | Shorts | Subscriptions | Watch & Details | Fullscreen Player |
+| :---: | :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/home-feed.jpg" width="180" alt="Home Feed" /> | <img src="docs/screenshots/shorts-player.jpg" width="180" alt="Shorts Player" /> | <img src="docs/screenshots/subscriptions.jpg" width="180" alt="Subscriptions" /> | <img src="docs/screenshots/watch-details.jpg" width="180" alt="Watch Details" /> | <img src="docs/screenshots/landscape-player.jpg" width="220" alt="Landscape Player" /> |
+
+---
+
+## Key Features
+
+### Monochromatic Liquid Glass Design
+- Deep obsidian (`#000000`) backdrop with real-time **Haze** backdrop blur, transparent edge-refractive floating pills, and crisp monochrome typography.
+- **Launcher Icon Switcher:** Switch between built-in minimalist Pixel YT icons or upload a custom icon image directly from device storage in **Settings**.
+- Animated **PixcleTube** launch splash (`Aditya / Om`) and customizable edge refraction levels.
+
+### Adaptive Video Player (`Media3`)
+- **Auto Quality & Manual Resolution Selector:** Automatically selects the best resolution based on live network bandwidth/transport (`Wi-Fi` vs `Cellular`), adapts smoothly on buffering stalls, and lets you manually choose any stream up to **4K (2160p)**.
+- **Multi-Track Audio & Background Playback:** Switch audio tracks/languages, toggle **Audio-Only** mode, use **Picture-in-Picture (PiP)**, or cast video streams. Runs cleanly inside `MediaSessionService` with lockscreen/notification media controls and seek support.
+- **Gestures & Controls:** Hold for `2x` speed (releases back to normal), fine-tune speed from **`0.1x` to `10.0x`**, pinch-to-zoom (`Original Ratio`, `Fill Screen`, up to **`10x` zoom**), optional **Landscape Ambient Lighting**, and unified categorized player settings.
+- **Live Streams & Past Lives:** Watch active live broadcasts (with stream fallback) and browse **Past Live** replays on channel pages.
+
+### Smooth Isolated Shorts Engine
+- Dedicated single-`TextureView` Shorts architecture for smooth vertical paging with instant thumbnail-to-frame handoff.
+- In-player **Short Settings** for **Auto/Manual Quality**, **Audio Track** switching, and **Playback Speed** (`0.5x–2.0x`).
+- Personalized feed combining signed-in YouTube Shorts, subscribed/watched creators, and search interests with persisted seen-history deduplication.
+
+### Optional YouTube Account Sync & Local Privacy
+- **Works With or Without Sign-In:** Stream, search with live suggestions, subscribe locally, build custom playlists (`Watch Later` included), and resume watch history privately on-device via **Room**.
+- **Optional WebView YouTube Sync:** Sign in with YouTube directly inside the built-in WebView to sync subscriptions, switch between multiple YouTube channels under one account, like videos, read/post comments, and participate in **Live Chat**.
+- **Offline Downloads:** Download video + audio or audio-only tracks in the background via **WorkManager** and export saved media to device storage.
+
+---
+
+## Project Structure
+
+```text
+app/src/main/java/com/glasstube/app/
+├── data/
+│   ├── account/        # Local profiles & optional YouTube WebView session / Live Chat / Like / Sub sync
+│   ├── extractor/      # NewPipeExtractor streams, channels, comments & search suggestions
+│   └── local/          # Room database (History, Subscriptions, Playlists, Downloads, App Settings)
+├── download/           # WorkManager background downloader & device storage export
+├── player/             # Media3 PlayerManager, MediaSessionService, ChunkedRangeDataSource & StreamMediaSourceFactory
+├── shorts/             # Isolated ShortsRepository & smooth VerticalPager ShortsScreen
+├── ui/
+│   ├── components/     # Video cards & search UI
+│   ├── screens/        # Home, Search, Subscriptions, Library/Account, Settings, Channel & PlayerOverlay
+│   └── theme/          # Monochrome Liquid Glass palette, refraction & ambient effects
+├── GlassTubeApplication.kt
+└── MainActivity.kt
+```
+
+---
+
+## Building the APK
+
+### GitHub Actions (Automatic CI)
+The workflow in [build-apk.yml](.github/workflows/build-apk.yml) automatically builds and signs `app-debug.apk` on every push to `main`:
+1. Open the **Actions** tab → **Build PixcleTube APK**.
+2. Wait for the build and `apksigner` verification steps to finish.
+3. Download **`PixcleTube-debug-apk`** from **Artifacts** or install a prebuilt release from [Releases](https://github.com/Yesd0/glasstube/releases).
+
+### Local Build (Android Studio / Gradle)
+```bash
+git clone https://github.com/Yesd0/glasstube.git
+cd glasstube
+gradle assembleDebug
+```
+- **Requirements:** JDK 21, Gradle `9.6.0`, Android SDK Platform `37.1`, Build-Tools `37.0.0`.
+- **Output:** `app/build/outputs/apk/debug/app-debug.apk`.
+
+---
+
+## Disclaimer & License
+
+PixcleTube is a personal, open-source YouTube client built for educational and personal use and is not affiliated with YouTube or Google LLC.  
+Licensed under the [MIT License](LICENSE) — © 2026 [Yesd0](https://github.com/Yesd0).
