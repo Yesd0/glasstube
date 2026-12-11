@@ -902,7 +902,7 @@ private fun TvPlayerLiveChatDrawerContent(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = msg.message,
+                        text = msg.messageText,
                         style = MaterialTheme.typography.bodySmall,
                         color = MonochromeColors.PureLight
                     )
