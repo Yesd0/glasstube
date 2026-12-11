@@ -482,6 +482,68 @@ class YouTubeWebRepository(context: Context) {
             }
         }
 
+    /**
+     * Fetches personalized YouTube Shorts video IDs using the signed-in user's cookies
+     * and active channel selection (FEwhat_to_watch Shorts shelf + /shorts reel seed).
+     */
+    suspend fun fetchPersonalizedHomeShortIds(): List<String> = withContext(Dispatchers.IO) {
+        if (!hasValidAuthCookies()) return@withContext emptyList()
+        val ids = linkedSetOf<String>()
+        runCatching {
+            val homeJson = postInnertube(
+                endpoint = "browse",
+                payload = JSONObject().put("browseId", "FEwhat_to_watch"),
+                requireAuth = true
+            )
+            if (homeJson != null) {
+                collectShortVideoIds(homeJson, ids)
+            }
+        }
+        if (ids.size < 16) {
+            runCatching {
+                val shortsHtml = fetchUrlText("$YOUTUBE_ORIGIN/shorts?hl=en", withCookies = true).orEmpty()
+                Regex(""""reelWatchEndpoint"\s*:\s*\{\s*"videoId"\s*:\s*"([A-Za-z0-9_-]{11})"""")
+                    .findAll(shortsHtml)
+                    .forEach { m -> ids.add(m.groupValues[1]) }
+                Regex("""/shorts/([A-Za-z0-9_-]{11})""")
+                    .findAll(shortsHtml)
+                    .forEach { m -> ids.add(m.groupValues[1]) }
+            }
+        }
+        ids.toList().take(30)
+    }
+
+    private fun collectShortVideoIds(node: Any?, out: MutableSet<String>) {
+        if (out.size >= 40 || node == null) return
+        when (node) {
+            is JSONObject -> {
+                val reelEndpoint = node.optJSONObject("reelWatchEndpoint")
+                val reelVid = reelEndpoint?.optString("videoId").orEmpty()
+                if (reelVid.length == 11) {
+                    out.add(reelVid)
+                }
+                val lockupEntityId = node.optJSONObject("shortsLockupViewModel")
+                    ?.optJSONObject("onTap")
+                    ?.optJSONObject("innertubeCommand")
+                    ?.optJSONObject("reelWatchEndpoint")
+                    ?.optString("videoId")
+                    .orEmpty()
+                if (lockupEntityId.length == 11) {
+                    out.add(lockupEntityId)
+                }
+                val keys = node.keys()
+                while (keys.hasNext()) {
+                    collectShortVideoIds(node.opt(keys.next()), out)
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until node.length()) {
+                    collectShortVideoIds(node.opt(i), out)
+                }
+            }
+        }
+    }
+
     suspend fun setLikeStatus(videoUrl: String, like: Boolean): WebActionResult =
         withContext(Dispatchers.IO) {
             if (!hasValidAuthCookies()) {

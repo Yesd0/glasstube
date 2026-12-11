@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,7 +20,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -45,6 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -71,6 +72,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
@@ -84,7 +86,6 @@ import com.glasstube.app.data.extractor.ChannelAvatarCache
 import com.glasstube.app.data.extractor.HttpClientProvider
 import com.glasstube.app.data.extractor.VideoItem
 import com.glasstube.app.data.extractor.VideoStreamOption
-import com.glasstube.app.player.ChunkedRangeDataSource
 import com.glasstube.app.ui.theme.FrostedGlassCard
 import com.glasstube.app.ui.theme.MonochromeColors
 import com.glasstube.app.ui.theme.MonochromeGlassPill
@@ -112,7 +113,11 @@ fun ShortsScreen(
     val scope = rememberCoroutineScope()
 
     val shortsPlayer = remember(context) {
+        val fastLoadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(1500, 6000, 350, 700)
+            .build()
         ExoPlayer.Builder(context.applicationContext)
+            .setLoadControl(fastLoadControl)
             .build()
             .apply {
                 repeatMode = Player.REPEAT_MODE_ONE
@@ -125,7 +130,9 @@ fun ShortsScreen(
     var isUserPaused by remember { mutableStateOf(false) }
     var isResolvingCurrent by remember { mutableStateOf(false) }
     var isBufferingVideo by remember { mutableStateOf(false) }
+    var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
     var showOptionsDialog by remember { mutableStateOf(false) }
+    var pendingSkipVideoId by remember { mutableStateOf<String?>(null) }
     val resolvedCache = remember { mutableStateMapOf<String, ShortStreamSource>() }
 
     DisposableEffect(Unit) {
@@ -138,8 +145,13 @@ fun ShortsScreen(
         if (!isTabActive) {
             shortsPlayer.pause()
         } else if (!isUserPaused && activePlayableVideoId != null) {
+            shortsPlayer.setPlaybackSpeed(playbackSpeed)
             shortsPlayer.play()
         }
+    }
+
+    LaunchedEffect(playbackSpeed) {
+        shortsPlayer.setPlaybackSpeed(playbackSpeed)
     }
 
     fun buildAndStartSource(
@@ -147,9 +159,9 @@ fun ShortsScreen(
         source: ShortStreamSource,
         resumeMs: Long = 0L
     ) {
+        // Direct OkHttpDataSource avoids 4MB VOD chunk prefetch stalls so Shorts start fast
         val okFactory = OkHttpDataSource.Factory(HttpClientProvider.sharedClient)
             .setUserAgent(source.userAgent)
-        val chunkedFactory = ChunkedRangeDataSource.Factory(okFactory)
 
         val effectiveVideoUrl = source.selectedQuality?.url ?: source.videoUrl
         val effectiveAudioUrl = if (source.selectedQuality != null) {
@@ -165,20 +177,21 @@ fun ShortsScreen(
                     .createMediaSource(MediaItem.fromUri(effectiveVideoUrl))
             }
             !effectiveAudioUrl.isNullOrBlank() -> {
-                val vSource = ProgressiveMediaSource.Factory(chunkedFactory)
+                val vSource = ProgressiveMediaSource.Factory(okFactory)
                     .createMediaSource(MediaItem.fromUri(effectiveVideoUrl))
-                val aSource = ProgressiveMediaSource.Factory(chunkedFactory)
+                val aSource = ProgressiveMediaSource.Factory(okFactory)
                     .createMediaSource(MediaItem.fromUri(effectiveAudioUrl))
                 MergingMediaSource(true, vSource, aSource)
             }
             else -> {
-                ProgressiveMediaSource.Factory(chunkedFactory)
+                ProgressiveMediaSource.Factory(okFactory)
                     .createMediaSource(MediaItem.fromUri(effectiveVideoUrl))
             }
         }
 
         if (activePlayableVideoId != videoId) return
         shortsPlayer.setMediaSource(mediaSource, resumeMs)
+        shortsPlayer.setPlaybackSpeed(playbackSpeed)
         shortsPlayer.prepare()
         if (isTabActive) {
             shortsPlayer.playWhenReady = true
@@ -202,9 +215,8 @@ fun ShortsScreen(
                 val res = shortsRepository.resolveShortStream(item.videoId)
                 isResolvingCurrent = false
                 res.getOrNull() ?: run {
-                    // Automatically remove Shorts that cannot load
                     isBufferingVideo = false
-                    onRemoveUnplayableShort(item.videoId)
+                    pendingSkipVideoId = item.videoId
                     return@launch
                 }.also {
                     resolvedCache[item.videoId] = it
@@ -236,7 +248,7 @@ fun ShortsScreen(
                 shortsRepository.invalidateCachedStream(vid)
                 isBufferingVideo = false
                 renderedVideoId = null
-                onRemoveUnplayableShort(vid)
+                pendingSkipVideoId = vid
             }
         }
         shortsPlayer.addListener(listener)
@@ -256,7 +268,7 @@ fun ShortsScreen(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator(color = MonochromeColors.PureLight)
                         Spacer(modifier = Modifier.height(12.dp))
-                        Text("Loading playable Shorts...", style = MaterialTheme.typography.bodyMedium)
+                        Text("Loading personalized Shorts...", style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
@@ -292,32 +304,43 @@ fun ShortsScreen(
 
             else -> {
                 val pagerState = rememberPagerState(pageCount = { items.size })
-                val settledId = items.getOrNull(pagerState.currentPage)?.videoId
+                val settledItem = items.getOrNull(pagerState.settledPage)
+                val settledId = settledItem?.videoId
+                val isScrolling = pagerState.isScrollInProgress
 
-                // Synchronous clearing on swipe so previous frame NEVER flashes on new Short
-                if (settledId != activePlayableVideoId) {
-                    renderedVideoId = null
+                // Pause & hide video layer immediately when swipe gesture begins so scrolling is 60/120fps pure Compose
+                LaunchedEffect(isScrolling) {
+                    if (isScrolling) {
+                        renderedVideoId = null
+                        if (shortsPlayer.isPlaying) {
+                            shortsPlayer.pause()
+                        }
+                    } else if (isTabActive && !isUserPaused && activePlayableVideoId == settledId) {
+                        if (shortsPlayer.playbackState == Player.STATE_READY) {
+                            renderedVideoId = settledId
+                            shortsPlayer.play()
+                        }
+                    }
                 }
 
-                LaunchedEffect(pagerState.currentPage, settledId, isTabActive) {
-                    val idx = pagerState.currentPage
+                // Trigger playback ONLY when page settles (never churn AndroidView during scroll drag)
+                LaunchedEffect(pagerState.settledPage, settledId, isTabActive) {
+                    val idx = pagerState.settledPage
                     val current = items.getOrNull(idx) ?: return@LaunchedEffect
                     activePlayableVideoId = current.videoId
+                    shortsRepository.markShortSeen(current.videoId)
+
                     if (isTabActive) {
                         prepareAndPlay(current)
                     }
 
-                    // Pre-resolve next 2 Shorts & drop any unplayable ones BEFORE user scrolls to them
+                    // Silently pre-resolve next 2 Shorts in background WITHOUT mutating pager list
                     listOfNotNull(items.getOrNull(idx + 1), items.getOrNull(idx + 2)).forEach { upcoming ->
                         if (upcoming.videoId !in resolvedCache) {
                             scope.launch {
-                                val res = shortsRepository.resolveShortStream(upcoming.videoId)
-                                val src = res.getOrNull()
-                                if (src != null) {
-                                    resolvedCache[upcoming.videoId] = src
-                                } else {
-                                    onRemoveUnplayableShort(upcoming.videoId)
-                                }
+                                shortsRepository.resolveShortStream(upcoming.videoId)
+                                    .getOrNull()
+                                    ?.let { resolvedCache[upcoming.videoId] = it }
                             }
                         }
                     }
@@ -327,6 +350,49 @@ fun ShortsScreen(
                     }
                 }
 
+                // Smoothly skip past an unplayable settled Short without jarring mid-scroll index deletions
+                LaunchedEffect(pendingSkipVideoId) {
+                    val failVid = pendingSkipVideoId ?: return@LaunchedEffect
+                    pendingSkipVideoId = null
+                    shortsRepository.markShortSeen(failVid)
+                    val curIdx = pagerState.settledPage
+                    if (items.getOrNull(curIdx)?.videoId == failVid) {
+                        if (curIdx + 1 < items.size) {
+                            pagerState.animateScrollToPage(curIdx + 1)
+                        } else {
+                            onRemoveUnplayableShort(failVid)
+                        }
+                    }
+                }
+
+                // Single persistent PlayerView layer anchored behind the lightweight Compose pager
+                val showVideoSurface = isTabActive &&
+                    !isScrolling &&
+                    settledId != null &&
+                    renderedVideoId == settledId
+
+                AndroidView(
+                    factory = { ctx ->
+                        (LayoutInflater.from(ctx).inflate(R.layout.player_texture_view, null, false) as PlayerView).apply {
+                            useController = false
+                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                            setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                            setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                        }
+                    },
+                    update = { view ->
+                        if (view.player !== shortsPlayer) {
+                            view.player = shortsPlayer
+                        }
+                        view.keepScreenOn = !isUserPaused && isTabActive
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .alpha(if (showVideoSurface) 1f else 0f)
+                )
+
+                // Lightweight VerticalPager holds only crisp Compose thumbnails & HUD overlays
                 VerticalPager(
                     state = pagerState,
                     key = { index -> items.getOrNull(index)?.videoId ?: index },
@@ -334,8 +400,10 @@ fun ShortsScreen(
                     beyondViewportPageCount = 1
                 ) { page ->
                     val shortItem = items.getOrNull(page) ?: return@VerticalPager
-                    val isCurrent = page == pagerState.currentPage
-                    val isFrameReadyForThisPage = isCurrent && renderedVideoId == shortItem.videoId
+                    val isSettledPage = page == pagerState.settledPage
+                    val revealVideoThrough = showVideoSurface &&
+                        isSettledPage &&
+                        shortItem.videoId == settledId
                     val isLiked = shortItem.watchUrl in likedVideoUrls || shortItem.shortsUrl in likedVideoUrls
 
                     val resolvedAvatar by produceState(
@@ -347,41 +415,19 @@ fun ShortsScreen(
                         }
                     }
 
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(MonochromeColors.Obsidian)
-                    ) {
-                        // Crisp thumbnail stays cleanly visible until THIS Short's first video frame renders
-                        AsyncImage(
-                            model = shortItem.thumbnailUrl,
-                            contentDescription = shortItem.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-
-                        if (isCurrent) {
-                            AndroidView(
-                                factory = { ctx ->
-                                    (LayoutInflater.from(ctx).inflate(R.layout.player_texture_view, null, false) as PlayerView).apply {
-                                        useController = false
-                                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                                        setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
-                                        setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
-                                        setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                                    }
-                                },
-                                update = { view ->
-                                    if (view.player !== shortsPlayer) {
-                                        view.player = shortsPlayer
-                                    }
-                                    view.setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
-                                    view.setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                                    view.keepScreenOn = !isUserPaused && isTabActive
-                                },
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .alpha(if (isFrameReadyForThisPage) 1f else 0f)
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        // Opaque backdrop + crisp thumbnail vanishes cleanly once THIS page's video frame renders
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .alpha(if (revealVideoThrough) 0f else 1f)
+                                .background(MonochromeColors.Obsidian)
+                        ) {
+                            AsyncImage(
+                                model = shortItem.thumbnailUrl,
+                                contentDescription = shortItem.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
                             )
                         }
 
@@ -437,12 +483,12 @@ fun ShortsScreen(
                             )
                         }
 
-                        if (isCurrent && (isResolvingCurrent || (isBufferingVideo && !isFrameReadyForThisPage))) {
+                        if (isSettledPage && !isScrolling && (isResolvingCurrent || (isBufferingVideo && !revealVideoThrough))) {
                             CircularProgressIndicator(
                                 color = MonochromeColors.PureLight,
                                 modifier = Modifier.align(Alignment.Center)
                             )
-                        } else if (isCurrent && isUserPaused) {
+                        } else if (isSettledPage && !isScrolling && isUserPaused) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.Center)
@@ -461,7 +507,7 @@ fun ShortsScreen(
                             }
                         }
 
-                        // Right-side monochrome action column including Quality/Audio Options
+                        // Right-side monochrome action column including Quality/Audio/Speed Options
                         Column(
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
@@ -571,25 +617,55 @@ fun ShortsScreen(
                     }
                 }
 
-                // Short Quality & Audio Track Options Dialog
-                val currentVid = settledId
+                // Always allow opening Options (shows loading indicator if stream is still resolving)
+                val currentVid = items.getOrNull(pagerState.currentPage)?.videoId
                 val activeSource = currentVid?.let { resolvedCache[it] }
-                if (showOptionsDialog && currentVid != null && activeSource != null) {
+                if (showOptionsDialog && currentVid != null) {
                     ShortsOptionsDialog(
                         source = activeSource,
-                        onSelectQuality = { quality ->
-                            val updated = activeSource.copy(selectedQuality = quality)
+                        playbackSpeed = playbackSpeed,
+                        onSelectAutoQuality = {
+                            val src = activeSource ?: return@ShortsOptionsDialog
+                            val autoPick = shortsRepository.pickAutoQualityOption(src.videoStreams)
+                            val updated = src.copy(
+                                selectedQuality = autoPick ?: src.selectedQuality,
+                                isAutoQuality = true
+                            )
                             resolvedCache[currentVid] = updated
                             val pos = shortsPlayer.currentPosition.coerceAtLeast(0L)
                             buildAndStartSource(currentVid, updated, pos)
-                            showOptionsDialog = false
+                        },
+                        onSelectQuality = { quality ->
+                            val src = activeSource ?: return@ShortsOptionsDialog
+                            val updated = src.copy(
+                                selectedQuality = quality,
+                                isAutoQuality = false
+                            )
+                            resolvedCache[currentVid] = updated
+                            val pos = shortsPlayer.currentPosition.coerceAtLeast(0L)
+                            buildAndStartSource(currentVid, updated, pos)
                         },
                         onSelectAudio = { audio ->
-                            val updated = activeSource.copy(selectedAudio = audio)
+                            val src = activeSource ?: return@ShortsOptionsDialog
+                            // Ensure separate video+audio tracks are used if switching audio language
+                            val currentQuality = src.selectedQuality
+                            val upgradedVideo = if (currentQuality != null && !currentQuality.isVideoOnly) {
+                                src.videoStreams.firstOrNull { it.isVideoOnly && it.height == currentQuality.height }
+                                    ?: src.videoStreams.firstOrNull { it.isVideoOnly }
+                                    ?: currentQuality
+                            } else {
+                                currentQuality
+                            }
+                            val updated = src.copy(
+                                selectedQuality = upgradedVideo,
+                                selectedAudio = audio
+                            )
                             resolvedCache[currentVid] = updated
                             val pos = shortsPlayer.currentPosition.coerceAtLeast(0L)
                             buildAndStartSource(currentVid, updated, pos)
-                            showOptionsDialog = false
+                        },
+                        onSelectSpeed = { speed ->
+                            playbackSpeed = speed
                         },
                         onDismiss = { showOptionsDialog = false }
                     )
@@ -601,9 +677,12 @@ fun ShortsScreen(
 
 @Composable
 private fun ShortsOptionsDialog(
-    source: ShortStreamSource,
+    source: ShortStreamSource?,
+    playbackSpeed: Float,
+    onSelectAutoQuality: () -> Unit,
     onSelectQuality: (VideoStreamOption) -> Unit,
     onSelectAudio: (AudioStreamOption) -> Unit,
+    onSelectSpeed: (Float) -> Unit,
     onDismiss: () -> Unit
 ) {
     Dialog(onDismissRequest = onDismiss) {
@@ -611,7 +690,7 @@ private fun ShortsOptionsDialog(
             shape = RoundedCornerShape(24.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 480.dp)
+                .heightIn(max = 520.dp)
                 .background(Color(0xF00B0B0E), RoundedCornerShape(24.dp))
         ) {
             Column(
@@ -626,7 +705,7 @@ private fun ShortsOptionsDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Short Quality & Audio", style = MaterialTheme.typography.titleLarge)
+                    Text("Short Settings", style = MaterialTheme.typography.titleLarge)
                     IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
@@ -637,12 +716,49 @@ private fun ShortsOptionsDialog(
                 }
 
                 HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
+                Text("Playback Speed", style = MaterialTheme.typography.labelMedium, color = MonochromeColors.Silver)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { speed ->
+                        val label = if (speed == 1.0f) "1x" else "${speed}x"
+                        MonochromeGlassPill(
+                            label = label,
+                            selected = kotlin.math.abs(playbackSpeed - speed) < 0.05f,
+                            onClick = { onSelectSpeed(speed) }
+                        )
+                    }
+                }
+
+                HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
                 Text("Video Quality", style = MaterialTheme.typography.labelMedium, color = MonochromeColors.Silver)
-                if (source.videoStreams.isEmpty()) {
-                    Text("Auto quality (HLS)", style = MaterialTheme.typography.bodySmall)
+                if (source == null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(vertical = 6.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            color = MonochromeColors.PureLight,
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Text("Loading quality & audio tracks...", style = MaterialTheme.typography.bodySmall)
+                    }
+                } else if (source.videoStreams.isEmpty()) {
+                    Text("Auto quality (HLS Adaptive)", style = MaterialTheme.typography.bodySmall)
                 } else {
+                    ShortOptionRow(
+                        title = "Auto (Recommended)",
+                        subtitle = "Adapts to connection • Now ${source.selectedQuality?.qualityLabel ?: "Best"}",
+                        selected = source.isAutoQuality,
+                        onClick = onSelectAutoQuality
+                    )
                     source.videoStreams.forEach { q ->
-                        val selected = q.id == source.selectedQuality?.id
+                        val selected = !source.isAutoQuality && q.id == source.selectedQuality?.id
                         ShortOptionRow(
                             title = q.qualityLabel,
                             subtitle = "${q.formatName} • ${if (q.isVideoOnly) "HD" else "Muxed"}",
@@ -652,17 +768,37 @@ private fun ShortsOptionsDialog(
                     }
                 }
 
-                if (source.audioStreams.isNotEmpty()) {
+                if (source != null) {
                     HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
                     Text("Audio Track", style = MaterialTheme.typography.labelMedium, color = MonochromeColors.Silver)
-                    source.audioStreams.forEach { a ->
-                        val selected = a.id == source.selectedAudio?.id
-                        ShortOptionRow(
-                            title = a.shortLabel,
-                            subtitle = a.displayLabel,
-                            selected = selected,
-                            onClick = { onSelectAudio(a) }
-                        )
+                    when {
+                        source.audioStreams.isNotEmpty() -> {
+                            source.audioStreams.forEach { a ->
+                                val selected = a.id == source.selectedAudio?.id
+                                ShortOptionRow(
+                                    title = a.shortLabel,
+                                    subtitle = a.displayLabel,
+                                    selected = selected,
+                                    onClick = { onSelectAudio(a) }
+                                )
+                            }
+                        }
+                        source.isHls -> {
+                            ShortOptionRow(
+                                title = "Default Audio",
+                                subtitle = "Adaptive HLS Audio",
+                                selected = true,
+                                onClick = {}
+                            )
+                        }
+                        else -> {
+                            ShortOptionRow(
+                                title = "Original Audio",
+                                subtitle = "Embedded MP4 Track",
+                                selected = true,
+                                onClick = {}
+                            )
+                        }
                     }
                 }
             }

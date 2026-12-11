@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -362,9 +363,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (reset) ShortsUiState(isLoading = true) else it.copy(isLoadingMore = true, errorMessage = null)
             }
             runCatching {
+                val subs = database.subscriptionDao().observeAll().firstOrNull().orEmpty()
+                val history = database.watchHistoryDao().observeAll().firstOrNull().orEmpty()
+                val searches = database.searchHistoryDao().observeRecent().firstOrNull().orEmpty()
+
+                val personalizedIds = if (reset && youtubeWebRepository.hasValidAuthCookies()) {
+                    runCatching { youtubeWebRepository.fetchPersonalizedHomeShortIds() }
+                        .getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+                val preferredChannels = (subs.map { it.channelUrl } + history.take(10).map { it.channelUrl })
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                val preferredTopics = (searches.take(8).map { it.query } + history.take(6).map { it.channelName })
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                val excludeIds = if (reset) {
+                    _unplayableShortIds.value
+                } else {
+                    current.items.mapTo(mutableSetOf()) { it.videoId } + _unplayableShortIds.value
+                }
+
                 shortsRepository.fetchShortsFeed(
                     queryIndex = if (reset) 0 else current.queryIndex,
-                    page = if (reset) null else current.nextPage
+                    page = if (reset) null else current.nextPage,
+                    personalizedIds = personalizedIds,
+                    preferredChannels = preferredChannels,
+                    preferredTopics = preferredTopics,
+                    excludeIds = excludeIds
                 )
             }.onSuccess { batch ->
                 val blocked = _unplayableShortIds.value
@@ -786,6 +813,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     )
                 }
+                loadShortsFeed(reset = true)
             }.onFailure { err ->
                 _accountState.update {
                     it.copy(
@@ -846,6 +874,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         statusMessage = "Switched to ${ytInfo.displayName} • $subCount subscriptions synced."
                     )
                 }
+                loadShortsFeed(reset = true)
             }.onFailure { err ->
                 _accountState.update {
                     it.copy(

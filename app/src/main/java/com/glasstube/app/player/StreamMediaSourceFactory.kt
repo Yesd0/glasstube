@@ -4,7 +4,6 @@ import android.content.Context
 import android.net.Uri
 import android.os.Bundle
 import androidx.annotation.OptIn
-import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
@@ -16,7 +15,6 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
-import androidx.media3.exoplayer.source.SingleSampleMediaSource
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import com.glasstube.app.data.extractor.HttpClientProvider
 import com.glasstube.app.data.extractor.OkHttpDownloader
@@ -110,37 +108,17 @@ class StreamMediaSourceFactory(context: Context) : MediaSource.Factory {
                 .createMediaSource(hlsMediaItem)
         }
 
-        val subtitleConfigs = mediaItem.localConfiguration?.subtitleConfigurations.orEmpty()
-        val subtitleSources = if (!audioOnly && subtitleConfigs.isNotEmpty()) {
-            val subFactory = SingleSampleMediaSource.Factory(okHttpDataSourceFactory)
-            subtitleConfigs.map { cfg -> subFactory.createMediaSource(cfg, C.TIME_UNSET) }
-        } else {
-            emptyList()
+        if (!videoUrl.isNullOrBlank() && !audioUrl.isNullOrBlank()) {
+            val videoMediaItem = mediaItem.buildUpon().setUri(Uri.parse(videoUrl)).build()
+            val audioMediaItem = mediaItem.buildUpon().setUri(Uri.parse(audioUrl)).build()
+            val videoSource = ProgressiveMediaSource.Factory(activeDataFactory)
+                .createMediaSource(videoMediaItem)
+            val audioSource = ProgressiveMediaSource.Factory(activeDataFactory)
+                .createMediaSource(audioMediaItem)
+            return MergingMediaSource(true, videoSource, audioSource)
         }
 
-        val coreSource: MediaSource = when {
-            !videoUrl.isNullOrBlank() && !audioUrl.isNullOrBlank() -> {
-                val videoMediaItem = mediaItem.buildUpon().setUri(Uri.parse(videoUrl)).build()
-                val audioMediaItem = mediaItem.buildUpon().setUri(Uri.parse(audioUrl)).build()
-                val videoSource = ProgressiveMediaSource.Factory(activeDataFactory)
-                    .createMediaSource(videoMediaItem)
-                val audioSource = ProgressiveMediaSource.Factory(activeDataFactory)
-                    .createMediaSource(audioMediaItem)
-                MergingMediaSource(true, videoSource, audioSource)
-            }
-            !videoUrl.isNullOrBlank() -> {
-                val videoMediaItem = mediaItem.buildUpon().setUri(Uri.parse(videoUrl)).build()
-                ProgressiveMediaSource.Factory(activeDataFactory)
-                    .createMediaSource(videoMediaItem)
-            }
-            else -> activeDefaultFactory.createMediaSource(mediaItem)
-        }
-
-        return if (subtitleSources.isNotEmpty()) {
-            MergingMediaSource(true, *listOf(coreSource).plus(subtitleSources).toTypedArray())
-        } else {
-            coreSource
-        }
+        return activeDefaultFactory.createMediaSource(mediaItem)
     }
 
     companion object {

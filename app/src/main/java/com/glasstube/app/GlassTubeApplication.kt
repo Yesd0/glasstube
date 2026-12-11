@@ -40,7 +40,7 @@ class GlassTubeApplication : Application() {
         createDownloadNotificationChannel()
         database = GlassTubeDatabase.getInstance(this)
         youtubeRepository = YoutubeRepository().apply { ensureInitialized() }
-        shortsRepository = ShortsRepository(youtubeRepository)
+        shortsRepository = ShortsRepository(this, youtubeRepository)
         accountRepository = AccountRepository(this)
         youtubeWebRepository = YouTubeWebRepository(this)
         appSettingsRepository = AppSettingsRepository(this)

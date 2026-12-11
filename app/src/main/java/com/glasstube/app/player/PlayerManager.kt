@@ -2,9 +2,10 @@ package com.glasstube.app.player
 
 import android.content.ComponentName
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Bundle
-import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
@@ -12,7 +13,6 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.glasstube.app.data.extractor.AudioStreamOption
-import com.glasstube.app.data.extractor.SubtitleTrackOption
 import com.glasstube.app.data.extractor.VideoDetails
 import com.glasstube.app.data.extractor.VideoStreamOption
 import com.glasstube.app.data.extractor.YoutubeRepository
@@ -38,8 +38,8 @@ data class PlayerUiState(
     val activeVideo: VideoDetails? = null,
     val offlineDownload: DownloadEntity? = null,
     val selectedQuality: VideoStreamOption? = null,
+    val isAutoQuality: Boolean = true,
     val selectedAudio: AudioStreamOption? = null,
-    val selectedSubtitle: SubtitleTrackOption? = null,
     val playbackSpeed: Float = 1.0f,
     val isAudioOnly: Boolean = false,
     val isOffline: Boolean = false,
@@ -93,6 +93,8 @@ class PlayerManager(
     private var progressTickerJob: Job? = null
     private var lastPersistedAtMs: Long = 0L
     private var liveBackupStage: Int = 0
+    private val bufferStallTimestamps = ArrayDeque<Long>()
+    private var initialLoadCompleted = false
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -106,10 +108,16 @@ class PlayerManager(
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_READY) {
+                initialLoadCompleted = true
+            }
             val buffering = playbackState == Player.STATE_BUFFERING
             val duration = _controllerFlow.value?.duration?.takeIf { it > 0 }
                 ?: _uiState.value.durationMs
             _uiState.update { it.copy(isBuffering = buffering, durationMs = duration) }
+            if (buffering && initialLoadCompleted) {
+                maybeAdaptiveStepDown()
+            }
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -153,6 +161,9 @@ class PlayerManager(
     ) {
         streamLoadJob?.cancel()
         liveBackupStage = 0
+        bufferStallTimestamps.clear()
+        initialLoadCompleted = false
+        val useAuto = preferredQualityLabel.equals("Auto", ignoreCase = true)
         _uiState.update {
             it.copy(
                 isLoadingStream = true,
@@ -199,8 +210,8 @@ class PlayerManager(
                     it.copy(
                         activeVideo = details,
                         selectedQuality = defaultQuality,
+                        isAutoQuality = useAuto,
                         selectedAudio = defaultAudio,
-                        selectedSubtitle = null,
                         isAudioOnly = audioOnly,
                         isOffline = false,
                         isLoadingStream = false,
@@ -277,6 +288,8 @@ class PlayerManager(
         val details = _uiState.value.activeVideo ?: return
         val currentPos = _controllerFlow.value?.currentPosition ?: _uiState.value.positionMs
         val audio = _uiState.value.selectedAudio ?: details.audioStreams.firstOrNull()
+        bufferStallTimestamps.clear()
+        initialLoadCompleted = false
         val mediaItem = buildRemoteMediaItem(
             details = details,
             quality = option,
@@ -284,7 +297,36 @@ class PlayerManager(
             audioOnly = false
         )
         _uiState.update {
-            it.copy(selectedQuality = option, isAudioOnly = false, errorMessage = null)
+            it.copy(
+                selectedQuality = option,
+                isAutoQuality = false,
+                isAudioOnly = false,
+                errorMessage = null
+            )
+        }
+        enqueueInController(mediaItem, currentPos)
+    }
+
+    fun selectAutoQuality() {
+        val details = _uiState.value.activeVideo ?: return
+        val autoOption = pickDefaultQuality(details.videoStreams, "Auto")
+        val currentPos = _controllerFlow.value?.currentPosition ?: _uiState.value.positionMs
+        val audio = _uiState.value.selectedAudio ?: details.audioStreams.firstOrNull()
+        bufferStallTimestamps.clear()
+        initialLoadCompleted = false
+        val mediaItem = buildRemoteMediaItem(
+            details = details,
+            quality = autoOption,
+            audio = audio,
+            audioOnly = false
+        )
+        _uiState.update {
+            it.copy(
+                selectedQuality = autoOption,
+                isAutoQuality = true,
+                isAudioOnly = false,
+                errorMessage = null
+            )
         }
         enqueueInController(mediaItem, currentPos)
     }
@@ -304,26 +346,6 @@ class PlayerManager(
             it.copy(selectedAudio = option, errorMessage = null)
         }
         enqueueInController(mediaItem, currentPos)
-    }
-
-    fun selectSubtitle(option: SubtitleTrackOption?) {
-        _uiState.update { it.copy(selectedSubtitle = option) }
-        val controller = _controllerFlow.value ?: return
-        applySubtitleParameters(controller, option)
-    }
-
-    private fun applySubtitleParameters(
-        controller: MediaController,
-        option: SubtitleTrackOption?
-    ) {
-        val builder = controller.trackSelectionParameters.buildUpon()
-        if (option == null) {
-            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-        } else {
-            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                .setPreferredTextLanguage(option.languageCode)
-        }
-        controller.trackSelectionParameters = builder.build()
     }
 
     fun setPlaybackSpeed(speed: Float) {
@@ -486,24 +508,70 @@ class PlayerManager(
             .setArtworkUri(Uri.parse(notificationArt))
             .build()
 
-        val subConfigs = details.subtitles.take(8).map { sub ->
-            MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
-                .setMimeType(sub.mimeType)
-                .setLanguage(sub.languageCode)
-                .setLabel(sub.displayName)
-                .setSelectionFlags(
-                    if (_uiState.value.selectedSubtitle?.id == sub.id) C.SELECTION_FLAG_DEFAULT else 0
-                )
-                .build()
-        }
-
         return MediaItem.Builder()
             .setMediaId(details.url)
             .setUri(primaryUrl)
-            .setSubtitleConfigurations(subConfigs)
             .setMediaMetadata(metadata)
             .setRequestMetadata(MediaItem.RequestMetadata.Builder().setExtras(extras).build())
             .build()
+    }
+
+    private fun estimateAutoMaxHeight(): Int {
+        val cm = appContext.getSystemService(ConnectivityManager::class.java)
+        val caps = cm?.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+        val downKbps = caps?.linkDownstreamBandwidthKbps ?: 0
+        val isWifiOrEth = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true ||
+            caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true
+        val isUnmetered = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true
+
+        return if (isWifiOrEth || isUnmetered) {
+            when {
+                downKbps >= 22_000 -> 1080
+                downKbps >= 6_500 -> 720
+                downKbps > 0 -> 480
+                else -> 1080
+            }
+        } else {
+            when {
+                downKbps >= 16_000 -> 720
+                downKbps >= 4_000 -> 480
+                downKbps > 0 -> 360
+                else -> 480
+            }
+        }
+    }
+
+    private fun maybeAdaptiveStepDown() {
+        val state = _uiState.value
+        val details = state.activeVideo ?: return
+        if (!state.isAutoQuality || state.isOffline || state.isAudioOnly || details.isLive) return
+        val current = state.selectedQuality ?: return
+        if (current.height <= 360) return
+
+        val now = System.currentTimeMillis()
+        bufferStallTimestamps.addLast(now)
+        while (bufferStallTimestamps.isNotEmpty() && now - bufferStallTimestamps.first() > 12_000L) {
+            bufferStallTimestamps.removeFirst()
+        }
+        if (bufferStallTimestamps.size < 2) return
+
+        val nextLower = details.videoStreams
+            .filter { it.height in 240 until current.height }
+            .maxByOrNull { it.height }
+            ?: return
+
+        bufferStallTimestamps.clear()
+        initialLoadCompleted = false
+        val pos = _controllerFlow.value?.currentPosition ?: state.positionMs
+        val audio = state.selectedAudio ?: details.audioStreams.firstOrNull()
+        val mediaItem = buildRemoteMediaItem(
+            details = details,
+            quality = nextLower,
+            audio = audio,
+            audioOnly = false
+        )
+        _uiState.update { it.copy(selectedQuality = nextLower, isAutoQuality = true) }
+        enqueueInController(mediaItem, pos)
     }
 
     private fun pickDefaultQuality(
@@ -516,10 +584,13 @@ class PlayerManager(
             preferredLabel.startsWith("1080") -> 1080
             preferredLabel.startsWith("720") -> 720
             preferredLabel.startsWith("480") -> 480
+            preferredLabel.equals("Auto", ignoreCase = true) -> estimateAutoMaxHeight()
             else -> null
         }
         if (targetHeight != null) {
-            return options.firstOrNull { it.height in 1..targetHeight } ?: options.last()
+            return options.filter { it.height in 1..targetHeight }.maxByOrNull { it.height }
+                ?: options.minByOrNull { it.height }
+                ?: options.first()
         }
         return options.firstOrNull { it.height in 720..1080 } ?: options.first()
     }
@@ -536,7 +607,6 @@ class PlayerManager(
     private fun startMediaItem(controller: MediaController, item: MediaItem, startPositionMs: Long) {
         controller.setMediaItem(item, startPositionMs)
         controller.setPlaybackSpeed(_uiState.value.playbackSpeed)
-        applySubtitleParameters(controller, _uiState.value.selectedSubtitle)
         controller.prepare()
         controller.play()
     }

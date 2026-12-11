@@ -55,8 +55,6 @@ import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ClosedCaption
-import androidx.compose.material.icons.rounded.ClosedCaptionOff
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
@@ -124,13 +122,11 @@ import androidx.compose.ui.window.Dialog
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import com.glasstube.app.R
 import com.glasstube.app.data.account.LiveChatMessage
 import com.glasstube.app.data.extractor.AudioStreamOption
-import com.glasstube.app.data.extractor.SubtitleTrackOption
 import com.glasstube.app.data.extractor.VideoCommentItem
 import com.glasstube.app.data.extractor.VideoDetails
 import com.glasstube.app.data.extractor.VideoItem
@@ -155,7 +151,6 @@ private enum class PlayerMenuCategory(val label: String) {
     SPEED("Speed"),
     QUALITY("Quality"),
     AUDIO("Audio"),
-    CAPTIONS("Captions"),
     TOOLS("Tools")
 }
 
@@ -333,8 +328,8 @@ fun ExpandedPlayerScreen(
     onSeekTo: (Long) -> Unit,
     onSkipBy: (Long) -> Unit,
     onSelectQuality: (VideoStreamOption) -> Unit,
+    onSelectAutoQuality: () -> Unit = {},
     onSelectAudioTrack: (AudioStreamOption) -> Unit,
-    onSelectSubtitle: (SubtitleTrackOption?) -> Unit = {},
     onToggleAmbientMode: (Boolean) -> Unit = {},
     onSetPlaybackSpeed: (Float) -> Unit,
     onToggleAudioOnly: () -> Unit,
@@ -695,16 +690,6 @@ fun ExpandedPlayerScreen(
                                 setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                                 setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
                                 setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                                subtitleView?.setStyle(
-                                    CaptionStyleCompat(
-                                        android.graphics.Color.WHITE,
-                                        android.graphics.Color.argb(175, 10, 10, 14),
-                                        android.graphics.Color.TRANSPARENT,
-                                        CaptionStyleCompat.EDGE_TYPE_OUTLINE,
-                                        android.graphics.Color.BLACK,
-                                        null
-                                    )
-                                )
                             }.also { playerViewRef = it }
                         },
                         update = { view ->
@@ -825,13 +810,6 @@ fun ExpandedPlayerScreen(
                         },
                         onMinimize = onMinimize,
                         onOpenUnifiedMenu = { showUnifiedMenu = true },
-                        onQuickToggleCaptions = {
-                            val subs = state.activeVideo?.subtitles.orEmpty()
-                            if (subs.isNotEmpty()) {
-                                val next = if (state.selectedSubtitle == null) subs.first() else null
-                                onSelectSubtitle(next)
-                            }
-                        },
                         onTogglePlayPause = onTogglePlayPause,
                         onToggleFullscreen = onToggleFullscreen
                     )
@@ -957,10 +935,10 @@ fun ExpandedPlayerScreen(
             onSelectQuality = { option ->
                 onSelectQuality(option)
             },
+            onSelectAutoQuality = onSelectAutoQuality,
             onSelectAudioTrack = { track ->
                 onSelectAudioTrack(track)
             },
-            onSelectSubtitle = onSelectSubtitle,
             onDismiss = { showUnifiedMenu = false }
         )
     }
@@ -1101,7 +1079,6 @@ private fun PlayerHudOverlay(
     onScrubEnd: () -> Unit,
     onMinimize: () -> Unit,
     onOpenUnifiedMenu: () -> Unit,
-    onQuickToggleCaptions: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onToggleFullscreen: () -> Unit
 ) {
@@ -1115,7 +1092,7 @@ private fun PlayerHudOverlay(
             )
             .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
-        // Top HUD: Minimize + Quick CC + ONE unified control button
+        // Top HUD: Minimize + ONE unified control button
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1131,37 +1108,23 @@ private fun PlayerHudOverlay(
                 )
             }
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (state.activeVideo?.subtitles?.isNotEmpty() == true) {
-                    IconButton(onClick = onQuickToggleCaptions) {
-                        Icon(
-                            imageVector = if (state.selectedSubtitle != null) {
-                                Icons.Rounded.ClosedCaption
-                            } else {
-                                Icons.Rounded.ClosedCaptionOff
-                            },
-                            contentDescription = "Toggle Captions",
-                            tint = MonochromeColors.PureLight
-                        )
-                    }
-                }
-
-                MonochromeGlassPill(
-                    label = buildString {
-                        append(state.selectedQuality?.qualityLabel ?: "Auto")
-                        if (abs(state.playbackSpeed - 1.0f) >= 0.05f) {
-                            append(" • ${formatSpeedLabel(state.playbackSpeed)}")
+            MonochromeGlassPill(
+                label = buildString {
+                    append(
+                        if (state.isAutoQuality) {
+                            "Auto (${state.selectedQuality?.qualityLabel ?: "Best"})"
+                        } else {
+                            state.selectedQuality?.qualityLabel ?: "Auto"
                         }
-                        if (state.selectedSubtitle != null) append(" • CC")
-                        if (state.isAudioOnly) append(" • Audio")
-                    },
-                    icon = Icons.Rounded.Tune,
-                    onClick = onOpenUnifiedMenu
-                )
-            }
+                    )
+                    if (abs(state.playbackSpeed - 1.0f) >= 0.05f) {
+                        append(" • ${formatSpeedLabel(state.playbackSpeed)}")
+                    }
+                    if (state.isAudioOnly) append(" • Audio")
+                },
+                icon = Icons.Rounded.Tune,
+                onClick = onOpenUnifiedMenu
+            )
         }
 
         // Single clean Center Play / Pause button (left/right skip handled by double-tap)
@@ -1527,8 +1490,8 @@ private fun UnifiedPlayerMenuDialog(
     onToggleFullscreen: () -> Unit,
     onSaveToPlaylist: (() -> Unit)?,
     onSelectQuality: (VideoStreamOption) -> Unit,
+    onSelectAutoQuality: () -> Unit,
     onSelectAudioTrack: (AudioStreamOption) -> Unit,
-    onSelectSubtitle: (SubtitleTrackOption?) -> Unit,
     onDismiss: () -> Unit
 ) {
     val activeVideo = state.activeVideo
@@ -1580,7 +1543,6 @@ private fun UnifiedPlayerMenuDialog(
                             PlayerMenuCategory.SPEED -> Icons.Rounded.Speed
                             PlayerMenuCategory.QUALITY -> Icons.Rounded.Videocam
                             PlayerMenuCategory.AUDIO -> Icons.Rounded.Headphones
-                            PlayerMenuCategory.CAPTIONS -> Icons.Rounded.ClosedCaption
                             PlayerMenuCategory.TOOLS -> Icons.Rounded.Tune
                         }
                         MonochromeGlassPill(
@@ -1706,11 +1668,17 @@ private fun UnifiedPlayerMenuDialog(
                                 style = MaterialTheme.typography.bodyMedium
                             )
                         } else {
+                            QualityOptionRow(
+                                title = "Auto (Recommended)",
+                                subtitle = "Adapts to network speed • Now ${state.selectedQuality?.qualityLabel ?: "Best"}",
+                                isSelected = !state.isAudioOnly && state.isAutoQuality,
+                                onClick = onSelectAutoQuality
+                            )
                             activeVideo.videoStreams.forEach { option ->
                                 QualityOptionRow(
                                     title = option.qualityLabel,
                                     subtitle = "${option.formatName} • ${if (option.isVideoOnly) "Adaptive HD" else "Progressive"}",
-                                    isSelected = !state.isAudioOnly && option.id == state.selectedQuality?.id,
+                                    isSelected = !state.isAudioOnly && !state.isAutoQuality && option.id == state.selectedQuality?.id,
                                     onClick = { onSelectQuality(option) }
                                 )
                             }
@@ -1746,35 +1714,6 @@ private fun UnifiedPlayerMenuDialog(
                                     subtitle = track.displayLabel,
                                     isSelected = track.id == state.selectedAudio?.id,
                                     onClick = { onSelectAudioTrack(track) }
-                                )
-                            }
-                        }
-                    }
-
-                    PlayerMenuCategory.CAPTIONS -> {
-                        Text(
-                            text = "Subtitles & Captions",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        val subs = activeVideo?.subtitles.orEmpty()
-                        if (subs.isEmpty()) {
-                            Text(
-                                text = "No captions are available for this video.",
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                        } else {
-                            QualityOptionRow(
-                                title = "Off",
-                                subtitle = "Disable closed captions",
-                                isSelected = state.selectedSubtitle == null,
-                                onClick = { onSelectSubtitle(null) }
-                            )
-                            subs.forEach { track ->
-                                QualityOptionRow(
-                                    title = track.displayName,
-                                    subtitle = track.languageCode.uppercase(Locale.US),
-                                    isSelected = track.id == state.selectedSubtitle?.id,
-                                    onClick = { onSelectSubtitle(track) }
                                 )
                             }
                         }
