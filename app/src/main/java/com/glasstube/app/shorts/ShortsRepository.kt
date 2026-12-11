@@ -1,10 +1,12 @@
 package com.glasstube.app.shorts
 
 import android.net.Uri
+import com.glasstube.app.data.extractor.AudioStreamOption
 import com.glasstube.app.data.extractor.ChannelAvatarCache
 import com.glasstube.app.data.extractor.CodecSupportHelper
 import com.glasstube.app.data.extractor.HttpClientProvider
 import com.glasstube.app.data.extractor.OkHttpDownloader
+import com.glasstube.app.data.extractor.VideoStreamOption
 import com.glasstube.app.data.extractor.YoutubeRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -45,7 +47,11 @@ data class ShortStreamSource(
     val videoUrl: String,
     val audioUrl: String? = null,
     val isHls: Boolean = false,
-    val userAgent: String = OkHttpDownloader.DEFAULT_USER_AGENT
+    val userAgent: String = OkHttpDownloader.DEFAULT_USER_AGENT,
+    val videoStreams: List<VideoStreamOption> = emptyList(),
+    val audioStreams: List<AudioStreamOption> = emptyList(),
+    val selectedQuality: VideoStreamOption? = null,
+    val selectedAudio: AudioStreamOption? = null
 )
 
 data class ShortsFeedBatch(
@@ -238,56 +244,82 @@ class ShortsRepository(
         val watchUrl = "https://www.youtube.com/watch?v=$videoId"
         val info = StreamInfo.getInfo(ServiceList.YouTube, watchUrl)
 
-        val audioCandidate = info.audioStreams.orEmpty()
+        val audioOptions = info.audioStreams.orEmpty()
             .filter { it.isUrl && it.content.isNotBlank() }
+            .map { stream ->
+                val formatName = stream.format?.name ?: "M4A"
+                val mimeType = stream.format?.mimeType ?: "audio/mp4"
+                AudioStreamOption(
+                    id = "${stream.itag}_${stream.audioTrackId.orEmpty()}_${stream.averageBitrate}",
+                    bitrateKbps = stream.averageBitrate.coerceAtLeast(0),
+                    formatName = formatName,
+                    mimeType = mimeType,
+                    url = stream.content,
+                    trackId = stream.audioTrackId,
+                    trackName = stream.audioTrackName,
+                    localeCode = stream.audioLocale?.toLanguageTag(),
+                    trackType = stream.audioTrackType?.name
+                )
+            }
             .sortedWith(
-                compareByDescending<org.schabi.newpipe.extractor.stream.AudioStream> {
-                    (it.format?.name ?: "").contains("M4A", ignoreCase = true)
-                }.thenByDescending { it.averageBitrate }
-            )
-            .firstOrNull()
-
-        val adaptiveCandidates = info.videoOnlyStreams.orEmpty()
-            .filter { it.isUrl && it.content.isNotBlank() }
-            .sortedWith(
-                compareByDescending<org.schabi.newpipe.extractor.stream.VideoStream> {
-                    CodecSupportHelper.codecPriority(it.codec.orEmpty())
-                }.thenByDescending {
-                    val h = it.resolution?.filter(Char::isDigit)?.toIntOrNull() ?: 0
-                    if (h in 1..1080) h else 0
-                }.thenByDescending { it.bitrate }
-            )
-
-        val chosenAdaptive = adaptiveCandidates.firstOrNull {
-            CodecSupportHelper.codecPriority(it.codec.orEmpty()) >= 200
-        } ?: adaptiveCandidates.firstOrNull()
-
-        if (chosenAdaptive != null && audioCandidate != null) {
-            return ShortStreamSource(
-                videoUrl = chosenAdaptive.content,
-                audioUrl = audioCandidate.content,
-                isHls = false,
-                userAgent = OkHttpDownloader.DEFAULT_USER_AGENT
-            )
-        }
-
-        val progressive = info.videoStreams.orEmpty()
-            .filter { it.isUrl && it.content.isNotBlank() }
-            .sortedWith(
-                compareByDescending<org.schabi.newpipe.extractor.stream.VideoStream> {
-                    (it.format?.name ?: "").contains("MP4", ignoreCase = true)
-                }.thenByDescending {
-                    it.resolution?.filter(Char::isDigit)?.toIntOrNull() ?: 0
+                compareBy<AudioStreamOption> {
+                    when (it.trackType) {
+                        "ORIGINAL" -> 0
+                        null -> 1
+                        "DUBBED" -> 2
+                        else -> 3
+                    }
                 }
+                    .thenByDescending { it.formatName.contains("M4A", ignoreCase = true) }
+                    .thenByDescending { it.bitrateKbps }
             )
-            .firstOrNull()
+            .distinctBy { it.trackKey }
 
-        if (progressive != null) {
+        val videoOptions = (info.videoOnlyStreams.orEmpty() + info.videoStreams.orEmpty())
+            .filter { it.isUrl && it.content.isNotBlank() }
+            .map { stream ->
+                val res = stream.resolution.orEmpty()
+                val height = Regex("(\\d+)").find(res)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+                val codec = stream.codec.orEmpty()
+                val rawFormat = stream.format?.name ?: "MP4"
+                val readableCodec = CodecSupportHelper.readableCodec(codec, rawFormat)
+                val label = res.ifBlank { "Auto" }
+                VideoStreamOption(
+                    id = "${stream.itag}_${stream.isVideoOnly}_$label",
+                    qualityLabel = label,
+                    height = height,
+                    fps = stream.fps,
+                    formatName = readableCodec,
+                    codec = codec,
+                    mimeType = stream.format?.mimeType ?: "video/mp4",
+                    url = stream.content,
+                    isVideoOnly = stream.isVideoOnly,
+                    bitrate = stream.bitrate
+                )
+            }
+            .sortedWith(
+                compareByDescending<VideoStreamOption> { CodecSupportHelper.codecPriority(it.codec) >= 200 }
+                    .thenByDescending { it.height in 1..1080 }
+                    .thenByDescending { it.height }
+                    .thenByDescending { CodecSupportHelper.codecPriority(it.codec) }
+                    .thenByDescending { it.bitrate }
+            )
+            .distinctBy { it.qualityLabel }
+
+        val pickedVideo = videoOptions.firstOrNull { it.height in 480..1080 }
+            ?: videoOptions.firstOrNull()
+        val pickedAudio = audioOptions.firstOrNull()
+
+        if (pickedVideo != null) {
             return ShortStreamSource(
-                videoUrl = progressive.content,
-                audioUrl = null,
+                videoUrl = pickedVideo.url,
+                audioUrl = if (pickedVideo.isVideoOnly) pickedAudio?.url else null,
                 isHls = false,
-                userAgent = OkHttpDownloader.DEFAULT_USER_AGENT
+                userAgent = OkHttpDownloader.DEFAULT_USER_AGENT,
+                videoStreams = videoOptions,
+                audioStreams = audioOptions,
+                selectedQuality = pickedVideo,
+                selectedAudio = pickedAudio
             )
         }
 
@@ -297,7 +329,9 @@ class ShortsRepository(
                 videoUrl = hls,
                 audioUrl = null,
                 isHls = true,
-                userAgent = OkHttpDownloader.DEFAULT_USER_AGENT
+                userAgent = OkHttpDownloader.DEFAULT_USER_AGENT,
+                videoStreams = videoOptions,
+                audioStreams = audioOptions
             )
         }
 

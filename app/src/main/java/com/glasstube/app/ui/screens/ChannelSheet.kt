@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material3.CircularProgressIndicator
@@ -57,7 +58,9 @@ import coil3.compose.AsyncImage
 import com.glasstube.app.data.extractor.VideoItem
 import com.glasstube.app.data.local.PlaylistEntity
 import com.glasstube.app.data.local.WatchHistoryEntity
+import com.glasstube.app.shorts.ShortItem
 import com.glasstube.app.ui.ChannelUiState
+import com.glasstube.app.ui.components.ShortThumbnailCard
 import com.glasstube.app.ui.components.VideoFeedCard
 import com.glasstube.app.ui.theme.AmbientMonochromeBackdrop
 import com.glasstube.app.ui.theme.FrostedGlassCard
@@ -70,6 +73,7 @@ private enum class ChannelFilterTab(val label: String) {
     MOST_VIEWED("Most Viewed"),
     HYPED("Hyped"),
     ALL("All Videos"),
+    SHORTS("Shorts"),
     LIVE("Live"),
     PAST_LIVE("Past Live")
 }
@@ -84,6 +88,7 @@ fun ChannelSheet(
     onLoadMoreVideos: () -> Unit = {},
     onToggleSubscribe: (channelUrl: String, name: String, avatar: String, subs: Long) -> Unit,
     onVideoClick: (String) -> Unit,
+    onShortClick: (ShortItem) -> Unit = {},
     onSaveToPlaylist: (VideoItem) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
@@ -170,6 +175,7 @@ fun ChannelSheet(
                                     .map { it.value }
                             }
                             ChannelFilterTab.ALL -> channel.videos
+                            ChannelFilterTab.SHORTS -> emptyList()
                             ChannelFilterTab.LIVE -> channel.liveStreams
                             ChannelFilterTab.PAST_LIVE -> channel.pastLiveStreams
                         }
@@ -303,11 +309,14 @@ fun ChannelSheet(
                                 ChannelFilterTab.entries.forEach { tab ->
                                     val tabIcon = when (tab) {
                                         ChannelFilterTab.HYPED -> Icons.Rounded.LocalFireDepartment
+                                        ChannelFilterTab.SHORTS -> Icons.Rounded.PlayCircle
                                         ChannelFilterTab.LIVE -> Icons.Rounded.Sensors
                                         ChannelFilterTab.PAST_LIVE -> Icons.Rounded.History
                                         else -> null
                                     }
                                     val label = when {
+                                        tab == ChannelFilterTab.SHORTS && channel.shorts.isNotEmpty() ->
+                                            "Shorts (${channel.shorts.size})"
                                         tab == ChannelFilterTab.LIVE && channel.liveStreams.isNotEmpty() ->
                                             "Live (${channel.liveStreams.size})"
                                         tab == ChannelFilterTab.PAST_LIVE && channel.pastLiveStreams.isNotEmpty() ->
@@ -325,7 +334,45 @@ fun ChannelSheet(
                             HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
                         }
 
-                        if (displayedVideos.isEmpty()) {
+                        if (activeTab == ChannelFilterTab.SHORTS) {
+                            if (channel.shorts.isEmpty()) {
+                                item(key = "channel_shorts_empty") {
+                                    Box(modifier = Modifier.padding(18.dp)) {
+                                        FrostedGlassCard(modifier = Modifier.fillMaxWidth()) {
+                                            Text(
+                                                text = "No Shorts published on this channel yet.",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                modifier = Modifier.padding(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                val shortRows = channel.shorts.chunked(2)
+                                items(shortRows, key = { row -> "ch_s_${row.joinToString("_") { it.videoId }}" }) { pair ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        pair.forEach { shortItem ->
+                                            ShortThumbnailCard(
+                                                short = shortItem,
+                                                onClick = {
+                                                    onClose()
+                                                    onShortClick(shortItem)
+                                                },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        if (pair.size == 1) {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (displayedVideos.isEmpty()) {
                             item(key = "channel_tab_empty_${activeTab.name}") {
                                 Box(modifier = Modifier.padding(18.dp)) {
                                     FrostedGlassCard(modifier = Modifier.fillMaxWidth()) {

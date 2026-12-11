@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.NorthWest
+import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
@@ -53,9 +55,11 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.glasstube.app.data.local.SearchHistoryEntity
+import com.glasstube.app.shorts.ShortItem
 import com.glasstube.app.ui.SearchUiState
 import com.glasstube.app.ui.components.ChannelResultCard
 import com.glasstube.app.ui.components.LoadingGlassSkeleton
+import com.glasstube.app.ui.components.ShortThumbnailCard
 import com.glasstube.app.ui.components.VideoFeedCard
 import com.glasstube.app.ui.theme.AmbientMonochromeBackdrop
 import com.glasstube.app.ui.theme.FrostedGlassCard
@@ -71,6 +75,7 @@ fun SearchScreen(
     onClearQuery: () -> Unit,
     onDeleteHistory: (String) -> Unit,
     onVideoClick: (String) -> Unit,
+    onShortClick: (ShortItem) -> Unit = {},
     onChannelClick: (String) -> Unit,
     onLoadMore: () -> Unit,
     onClose: () -> Unit,
@@ -286,6 +291,46 @@ fun SearchScreen(
                                 channel = channel,
                                 onClick = { onChannelClick(channel.url) }
                             )
+                        }
+                    }
+
+                    if (state.shorts.isNotEmpty()) {
+                        item(key = "search_shorts_shelf") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PlayCircle,
+                                        contentDescription = null,
+                                        tint = MonochromeColors.PureLight,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "Shorts",
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                }
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    items(state.shorts, key = { "search_short_${it.videoId}" }) { shortItem ->
+                                        ShortThumbnailCard(
+                                            short = shortItem,
+                                            onClick = { onShortClick(shortItem) }
+                                        )
+                                    }
+                                }
+                                HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
+                            }
                         }
                     }
 

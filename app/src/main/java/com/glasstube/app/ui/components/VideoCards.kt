@@ -31,6 +31,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -40,6 +41,7 @@ import coil3.compose.AsyncImage
 import com.glasstube.app.data.extractor.ChannelAvatarCache
 import com.glasstube.app.data.extractor.ChannelSearchItem
 import com.glasstube.app.data.extractor.VideoItem
+import com.glasstube.app.shorts.ShortItem
 import com.glasstube.app.ui.theme.MonochromeColors
 import com.glasstube.app.util.Formatters
 
@@ -354,5 +356,78 @@ fun LoadingGlassSkeleton(modifier: Modifier = Modifier) {
             thickness = 0.8.dp,
             color = MonochromeColors.SpecularDim
         )
+    }
+}
+
+@Composable
+fun ShortThumbnailCard(
+    short: ShortItem,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .width(132.dp)
+            .aspectRatio(9f / 16f)
+            .clip(RoundedCornerShape(14.dp))
+            .background(MonochromeColors.Graphite)
+            .border(0.8.dp, MonochromeColors.SpecularMid, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+    ) {
+        AsyncImage(
+            model = short.thumbnailUrl,
+            contentDescription = short.title,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color.Transparent, Color.Transparent, Color(0xD8000000))
+                    )
+                )
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(7.dp)
+                .background(Color(0xB8000000), RoundedCornerShape(6.dp))
+                .padding(horizontal = 6.dp, vertical = 2.dp)
+        ) {
+            Text(
+                text = "SHORT",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    color = MonochromeColors.PureLight,
+                    fontWeight = FontWeight.SemiBold
+                )
+            )
+        }
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(8.dp)
+        ) {
+            Text(
+                text = short.title,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    color = MonochromeColors.PureLight,
+                    fontWeight = FontWeight.SemiBold
+                ),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (short.channelName.isNotBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = short.channelName,
+                    style = MaterialTheme.typography.labelSmall.copy(color = MonochromeColors.Silver),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
     }
 }

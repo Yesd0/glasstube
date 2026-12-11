@@ -62,6 +62,7 @@ data class AppSettingsState(
     val skipSeconds: Int = 10,
     val autoPip: Boolean = true,
     val startAudioOnly: Boolean = false,
+    val ambientModeEnabled: Boolean = true,
     val edgeRefractionLevel: Float = 1.0f
 )
 
@@ -86,6 +87,7 @@ class AppSettingsRepository(context: Context) {
         skipSeconds = prefs.getInt(KEY_SKIP_SECONDS, 10),
         autoPip = prefs.getBoolean(KEY_AUTO_PIP, true),
         startAudioOnly = prefs.getBoolean(KEY_AUDIO_ONLY, false),
+        ambientModeEnabled = prefs.getBoolean(KEY_AMBIENT_MODE, true),
         edgeRefractionLevel = prefs.getFloat(KEY_REFRACTION, 1.0f)
     )
 
@@ -126,6 +128,11 @@ class AppSettingsRepository(context: Context) {
     fun setStartAudioOnly(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_AUDIO_ONLY, enabled).apply()
         _state.value = _state.value.copy(startAudioOnly = enabled)
+    }
+
+    fun setAmbientModeEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AMBIENT_MODE, enabled).apply()
+        _state.value = _state.value.copy(ambientModeEnabled = enabled)
     }
 
     fun setEdgeRefractionLevel(level: Float) {
@@ -202,6 +209,7 @@ class AppSettingsRepository(context: Context) {
         private const val KEY_SKIP_SECONDS = "skip_seconds"
         private const val KEY_AUTO_PIP = "auto_pip"
         private const val KEY_AUDIO_ONLY = "start_audio_only"
+        private const val KEY_AMBIENT_MODE = "ambient_mode_enabled"
         private const val KEY_REFRACTION = "edge_refraction_level"
     }
 }

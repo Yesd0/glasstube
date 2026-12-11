@@ -315,6 +315,7 @@ private fun GlassTubeRoot(
                 AppTab.HOME -> {
                     HomeScreen(
                         state = homeState,
+                        shortsShelf = shortsState.items,
                         topContentPadding = topPad,
                         bottomContentPadding = bottomPad,
                         onSelectFilter = viewModel::selectHomeFilter,
@@ -322,6 +323,7 @@ private fun GlassTubeRoot(
                         onRefresh = viewModel::refreshHome,
                         onLoadMore = viewModel::loadMoreHome,
                         onVideoClick = viewModel::playVideo,
+                        onShortClick = viewModel::openShortFromFeed,
                         onChannelClick = viewModel::openChannel,
                         listState = homeListState,
                         onSaveToPlaylist = viewModel::openSaveToPlaylist
@@ -346,6 +348,7 @@ private fun GlassTubeRoot(
                         shortsRepository = viewModel.shortsRepository,
                         onLoadMore = { viewModel.loadShortsFeed(reset = false) },
                         onRefresh = { viewModel.loadShortsFeed(reset = true) },
+                        onRemoveUnplayableShort = viewModel::removeUnplayableShort,
                         onToggleLike = viewModel::toggleLikeVideo,
                         onOpenChannel = viewModel::openChannel,
                         onOpenComments = viewModel::openShortComments,
@@ -482,6 +485,7 @@ private fun GlassTubeRoot(
                 onClearQuery = viewModel::clearActiveSearchResults,
                 onDeleteHistory = viewModel::deleteSearchHistory,
                 onVideoClick = viewModel::playVideo,
+                onShortClick = viewModel::openShortFromFeed,
                 onChannelClick = { url ->
                     viewModel.closeSearch()
                     viewModel.openChannel(url)
@@ -581,6 +585,7 @@ private fun GlassTubeRoot(
                 onLoadMoreVideos = viewModel::loadMoreChannelVideos,
                 onToggleSubscribe = viewModel::toggleSubscription,
                 onVideoClick = viewModel::playVideo,
+                onShortClick = viewModel::openShortFromFeed,
                 onSaveToPlaylist = viewModel::openSaveToPlaylist,
                 onClose = viewModel::closeChannel
             )
@@ -601,6 +606,7 @@ private fun GlassTubeRoot(
                 isSubscribed = isVideoChannelSubscribed,
                 isLiked = activeUrl in likedVideoUrls,
                 isYouTubeConnected = accountState.youtubeAccount.isConnected,
+                ambientModeEnabled = appSettings.ambientModeEnabled,
                 liveChatState = liveChatState,
                 commentsState = commentsState,
                 skipSeconds = appSettings.skipSeconds,
@@ -610,6 +616,8 @@ private fun GlassTubeRoot(
                 onSkipBy = viewModel.playerManager::skipBy,
                 onSelectQuality = viewModel.playerManager::selectQuality,
                 onSelectAudioTrack = viewModel.playerManager::selectAudioTrack,
+                onSelectSubtitle = viewModel::playerManager::selectSubtitle,
+                onToggleAmbientMode = viewModel::setAmbientModeEnabled,
                 onSetPlaybackSpeed = viewModel.playerManager::setPlaybackSpeed,
                 onToggleAudioOnly = viewModel.playerManager::toggleAudioOnly,
                 onToggleFullscreen = {

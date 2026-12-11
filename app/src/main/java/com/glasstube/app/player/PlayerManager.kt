@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
 import android.os.Bundle
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
@@ -11,6 +12,7 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.glasstube.app.data.extractor.AudioStreamOption
+import com.glasstube.app.data.extractor.SubtitleTrackOption
 import com.glasstube.app.data.extractor.VideoDetails
 import com.glasstube.app.data.extractor.VideoStreamOption
 import com.glasstube.app.data.extractor.YoutubeRepository
@@ -37,6 +39,7 @@ data class PlayerUiState(
     val offlineDownload: DownloadEntity? = null,
     val selectedQuality: VideoStreamOption? = null,
     val selectedAudio: AudioStreamOption? = null,
+    val selectedSubtitle: SubtitleTrackOption? = null,
     val playbackSpeed: Float = 1.0f,
     val isAudioOnly: Boolean = false,
     val isOffline: Boolean = false,
@@ -197,6 +200,7 @@ class PlayerManager(
                         activeVideo = details,
                         selectedQuality = defaultQuality,
                         selectedAudio = defaultAudio,
+                        selectedSubtitle = null,
                         isAudioOnly = audioOnly,
                         isOffline = false,
                         isLoadingStream = false,
@@ -300,6 +304,26 @@ class PlayerManager(
             it.copy(selectedAudio = option, errorMessage = null)
         }
         enqueueInController(mediaItem, currentPos)
+    }
+
+    fun selectSubtitle(option: SubtitleTrackOption?) {
+        _uiState.update { it.copy(selectedSubtitle = option) }
+        val controller = _controllerFlow.value ?: return
+        applySubtitleParameters(controller, option)
+    }
+
+    private fun applySubtitleParameters(
+        controller: MediaController,
+        option: SubtitleTrackOption?
+    ) {
+        val builder = controller.trackSelectionParameters.buildUpon()
+        if (option == null) {
+            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+        } else {
+            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .setPreferredTextLanguage(option.languageCode)
+        }
+        controller.trackSelectionParameters = builder.build()
     }
 
     fun setPlaybackSpeed(speed: Float) {
@@ -462,9 +486,21 @@ class PlayerManager(
             .setArtworkUri(Uri.parse(notificationArt))
             .build()
 
+        val subConfigs = details.subtitles.take(8).map { sub ->
+            MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
+                .setMimeType(sub.mimeType)
+                .setLanguage(sub.languageCode)
+                .setLabel(sub.displayName)
+                .setSelectionFlags(
+                    if (_uiState.value.selectedSubtitle?.id == sub.id) C.SELECTION_FLAG_DEFAULT else 0
+                )
+                .build()
+        }
+
         return MediaItem.Builder()
             .setMediaId(details.url)
             .setUri(primaryUrl)
+            .setSubtitleConfigurations(subConfigs)
             .setMediaMetadata(metadata)
             .setRequestMetadata(MediaItem.RequestMetadata.Builder().setExtras(extras).build())
             .build()
@@ -500,6 +536,7 @@ class PlayerManager(
     private fun startMediaItem(controller: MediaController, item: MediaItem, startPositionMs: Long) {
         controller.setMediaItem(item, startPositionMs)
         controller.setPlaybackSpeed(_uiState.value.playbackSpeed)
+        applySubtitleParameters(controller, _uiState.value.selectedSubtitle)
         controller.prepare()
         controller.play()
     }

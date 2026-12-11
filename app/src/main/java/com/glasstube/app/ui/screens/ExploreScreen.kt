@@ -12,12 +12,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Sensors
@@ -38,10 +41,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.glasstube.app.data.extractor.VideoItem
+import com.glasstube.app.shorts.ShortItem
 import com.glasstube.app.ui.HomeFilterOptions
 import com.glasstube.app.ui.HomeUiState
 import com.glasstube.app.ui.components.ChannelResultCard
 import com.glasstube.app.ui.components.LoadingGlassSkeleton
+import com.glasstube.app.ui.components.ShortThumbnailCard
 import com.glasstube.app.ui.components.VideoFeedCard
 import com.glasstube.app.ui.theme.FrostedGlassCard
 import com.glasstube.app.ui.theme.MonochromeColors
@@ -50,6 +55,7 @@ import com.glasstube.app.ui.theme.MonochromeGlassPill
 @Composable
 fun HomeScreen(
     state: HomeUiState,
+    shortsShelf: List<ShortItem> = emptyList(),
     topContentPadding: Dp,
     bottomContentPadding: Dp,
     onSelectFilter: (String) -> Unit,
@@ -57,6 +63,7 @@ fun HomeScreen(
     onRefresh: () -> Unit,
     onLoadMore: () -> Unit,
     onVideoClick: (String) -> Unit,
+    onShortClick: (ShortItem) -> Unit = {},
     onChannelClick: (String) -> Unit,
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
@@ -234,7 +241,59 @@ fun HomeScreen(
                     }
                 }
 
-                items(state.videos, key = { "${state.activeFilterKey}_${it.url}" }) { video ->
+                val topVideos = state.videos.take(2)
+                val restVideos = if (state.videos.size > 2) state.videos.drop(2) else emptyList()
+
+                items(topVideos, key = { "${state.activeFilterKey}_${it.url}" }) { video ->
+                    VideoFeedCard(
+                        video = video,
+                        onClick = { onVideoClick(video.url) },
+                        onChannelClick = { onChannelClick(video.channelUrl) },
+                        onSaveToPlaylist = onSaveToPlaylist?.let { cb -> { cb(video) } }
+                    )
+                }
+
+                if (shortsShelf.isNotEmpty()) {
+                    item(key = "home_shorts_shelf") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayCircle,
+                                    contentDescription = null,
+                                    tint = MonochromeColors.PureLight,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Shorts",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                            }
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                items(shortsShelf.take(12), key = { "home_short_${it.videoId}" }) { shortItem ->
+                                    ShortThumbnailCard(
+                                        short = shortItem,
+                                        onClick = { onShortClick(shortItem) }
+                                    )
+                                }
+                            }
+                            HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
+                        }
+                    }
+                }
+
+                items(restVideos, key = { "${state.activeFilterKey}_${it.url}" }) { video ->
                     VideoFeedCard(
                         video = video,
                         onClick = { onVideoClick(video.url) },

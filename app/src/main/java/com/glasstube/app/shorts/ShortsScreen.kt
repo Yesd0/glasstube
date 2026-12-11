@@ -14,21 +14,31 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.ThumbUp
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -55,6 +65,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -68,9 +79,11 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import com.glasstube.app.R
+import com.glasstube.app.data.extractor.AudioStreamOption
 import com.glasstube.app.data.extractor.ChannelAvatarCache
 import com.glasstube.app.data.extractor.HttpClientProvider
 import com.glasstube.app.data.extractor.VideoItem
+import com.glasstube.app.data.extractor.VideoStreamOption
 import com.glasstube.app.player.ChunkedRangeDataSource
 import com.glasstube.app.ui.theme.FrostedGlassCard
 import com.glasstube.app.ui.theme.MonochromeColors
@@ -88,6 +101,7 @@ fun ShortsScreen(
     shortsRepository: ShortsRepository,
     onLoadMore: () -> Unit,
     onRefresh: () -> Unit,
+    onRemoveUnplayableShort: (String) -> Unit,
     onToggleLike: (String) -> Unit,
     onOpenChannel: (String) -> Unit,
     onOpenComments: (String) -> Unit,
@@ -107,11 +121,11 @@ fun ShortsScreen(
     }
 
     var activePlayableVideoId by remember { mutableStateOf<String?>(null) }
+    var renderedVideoId by remember { mutableStateOf<String?>(null) }
     var isUserPaused by remember { mutableStateOf(false) }
     var isResolvingCurrent by remember { mutableStateOf(false) }
     var isBufferingVideo by remember { mutableStateOf(false) }
-    var hasRenderedFirstFrame by remember { mutableStateOf(false) }
-    var streamErrorMessage by remember { mutableStateOf<String?>(null) }
+    var showOptionsDialog by remember { mutableStateOf(false) }
     val resolvedCache = remember { mutableStateMapOf<String, ShortStreamSource>() }
 
     DisposableEffect(Unit) {
@@ -128,12 +142,57 @@ fun ShortsScreen(
         }
     }
 
+    fun buildAndStartSource(
+        videoId: String,
+        source: ShortStreamSource,
+        resumeMs: Long = 0L
+    ) {
+        val okFactory = OkHttpDataSource.Factory(HttpClientProvider.sharedClient)
+            .setUserAgent(source.userAgent)
+        val chunkedFactory = ChunkedRangeDataSource.Factory(okFactory)
+
+        val effectiveVideoUrl = source.selectedQuality?.url ?: source.videoUrl
+        val effectiveAudioUrl = if (source.selectedQuality != null) {
+            if (source.selectedQuality.isVideoOnly) source.selectedAudio?.url else null
+        } else {
+            source.audioUrl
+        }
+
+        val mediaSource = when {
+            source.isHls -> {
+                HlsMediaSource.Factory(okFactory)
+                    .setAllowChunklessPreparation(true)
+                    .createMediaSource(MediaItem.fromUri(effectiveVideoUrl))
+            }
+            !effectiveAudioUrl.isNullOrBlank() -> {
+                val vSource = ProgressiveMediaSource.Factory(chunkedFactory)
+                    .createMediaSource(MediaItem.fromUri(effectiveVideoUrl))
+                val aSource = ProgressiveMediaSource.Factory(chunkedFactory)
+                    .createMediaSource(MediaItem.fromUri(effectiveAudioUrl))
+                MergingMediaSource(true, vSource, aSource)
+            }
+            else -> {
+                ProgressiveMediaSource.Factory(chunkedFactory)
+                    .createMediaSource(MediaItem.fromUri(effectiveVideoUrl))
+            }
+        }
+
+        if (activePlayableVideoId != videoId) return
+        shortsPlayer.setMediaSource(mediaSource, resumeMs)
+        shortsPlayer.prepare()
+        if (isTabActive) {
+            shortsPlayer.playWhenReady = true
+            shortsPlayer.play()
+        }
+    }
+
     fun prepareAndPlay(item: ShortItem) {
         scope.launch {
             isUserPaused = false
             isBufferingVideo = true
-            hasRenderedFirstFrame = false
-            streamErrorMessage = null
+            renderedVideoId = null
+            shortsPlayer.stop()
+            shortsPlayer.clearMediaItems()
 
             val cached = resolvedCache[item.videoId]
             val source = if (cached != null) {
@@ -142,9 +201,10 @@ fun ShortsScreen(
                 isResolvingCurrent = true
                 val res = shortsRepository.resolveShortStream(item.videoId)
                 isResolvingCurrent = false
-                res.getOrElse { err ->
+                res.getOrNull() ?: run {
+                    // Automatically remove Shorts that cannot load
                     isBufferingVideo = false
-                    streamErrorMessage = err.localizedMessage ?: "Unable to stream Short"
+                    onRemoveUnplayableShort(item.videoId)
                     return@launch
                 }.also {
                     resolvedCache[item.videoId] = it
@@ -152,50 +212,21 @@ fun ShortsScreen(
             }
 
             if (activePlayableVideoId != item.videoId) return@launch
-
-            val okFactory = OkHttpDataSource.Factory(HttpClientProvider.sharedClient)
-                .setUserAgent(source.userAgent)
-            val chunkedFactory = ChunkedRangeDataSource.Factory(okFactory)
-
-            val mediaSource = when {
-                source.isHls -> {
-                    HlsMediaSource.Factory(okFactory)
-                        .setAllowChunklessPreparation(true)
-                        .createMediaSource(MediaItem.fromUri(source.videoUrl))
-                }
-                !source.audioUrl.isNullOrBlank() -> {
-                    val vSource = ProgressiveMediaSource.Factory(chunkedFactory)
-                        .createMediaSource(MediaItem.fromUri(source.videoUrl))
-                    val aSource = ProgressiveMediaSource.Factory(chunkedFactory)
-                        .createMediaSource(MediaItem.fromUri(source.audioUrl))
-                    MergingMediaSource(true, vSource, aSource)
-                }
-                else -> {
-                    ProgressiveMediaSource.Factory(chunkedFactory)
-                        .createMediaSource(MediaItem.fromUri(source.videoUrl))
-                }
-            }
-
-            shortsPlayer.setMediaSource(mediaSource)
-            shortsPlayer.prepare()
-            if (isTabActive) {
-                shortsPlayer.playWhenReady = true
-                shortsPlayer.play()
-            }
+            buildAndStartSource(item.videoId, source)
         }
     }
 
     DisposableEffect(shortsPlayer) {
         val listener = object : Player.Listener {
             override fun onRenderedFirstFrame() {
-                hasRenderedFirstFrame = true
+                renderedVideoId = activePlayableVideoId
                 isBufferingVideo = false
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBufferingVideo = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY && shortsPlayer.videoSize.width > 0) {
-                    hasRenderedFirstFrame = true
+                    renderedVideoId = activePlayableVideoId
                 }
             }
 
@@ -204,8 +235,8 @@ fun ShortsScreen(
                 resolvedCache.remove(vid)
                 shortsRepository.invalidateCachedStream(vid)
                 isBufferingVideo = false
-                hasRenderedFirstFrame = false
-                streamErrorMessage = "Stream error (${error.errorCodeName})"
+                renderedVideoId = null
+                onRemoveUnplayableShort(vid)
             }
         }
         shortsPlayer.addListener(listener)
@@ -225,7 +256,7 @@ fun ShortsScreen(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator(color = MonochromeColors.PureLight)
                         Spacer(modifier = Modifier.height(12.dp))
-                        Text("Loading Shorts feed...", style = MaterialTheme.typography.bodyMedium)
+                        Text("Loading playable Shorts...", style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
@@ -245,7 +276,7 @@ fun ShortsScreen(
                         ) {
                             Text("Shorts unavailable", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                text = errorMessage ?: "No Shorts returned right now. Tap Retry to reload.",
+                                text = errorMessage ?: "No playable Shorts returned right now. Tap Retry to reload.",
                                 style = MaterialTheme.typography.bodySmall
                             )
                             MonochromeGlassPill(
@@ -263,6 +294,11 @@ fun ShortsScreen(
                 val pagerState = rememberPagerState(pageCount = { items.size })
                 val settledId = items.getOrNull(pagerState.currentPage)?.videoId
 
+                // Synchronous clearing on swipe so previous frame NEVER flashes on new Short
+                if (settledId != activePlayableVideoId) {
+                    renderedVideoId = null
+                }
+
                 LaunchedEffect(pagerState.currentPage, settledId, isTabActive) {
                     val idx = pagerState.currentPage
                     val current = items.getOrNull(idx) ?: return@LaunchedEffect
@@ -271,12 +307,16 @@ fun ShortsScreen(
                         prepareAndPlay(current)
                     }
 
-                    // Pre-resolve the next Short cleanly
-                    items.getOrNull(idx + 1)?.let { nextShort ->
-                        if (nextShort.videoId !in resolvedCache) {
+                    // Pre-resolve next 2 Shorts & drop any unplayable ones BEFORE user scrolls to them
+                    listOfNotNull(items.getOrNull(idx + 1), items.getOrNull(idx + 2)).forEach { upcoming ->
+                        if (upcoming.videoId !in resolvedCache) {
                             scope.launch {
-                                shortsRepository.resolveShortStream(nextShort.videoId).getOrNull()?.let {
-                                    resolvedCache[nextShort.videoId] = it
+                                val res = shortsRepository.resolveShortStream(upcoming.videoId)
+                                val src = res.getOrNull()
+                                if (src != null) {
+                                    resolvedCache[upcoming.videoId] = src
+                                } else {
+                                    onRemoveUnplayableShort(upcoming.videoId)
                                 }
                             }
                         }
@@ -289,11 +329,13 @@ fun ShortsScreen(
 
                 VerticalPager(
                     state = pagerState,
+                    key = { index -> items.getOrNull(index)?.videoId ?: index },
                     modifier = Modifier.fillMaxSize(),
                     beyondViewportPageCount = 1
                 ) { page ->
-                    val shortItem = items[page]
+                    val shortItem = items.getOrNull(page) ?: return@VerticalPager
                     val isCurrent = page == pagerState.currentPage
+                    val isFrameReadyForThisPage = isCurrent && renderedVideoId == shortItem.videoId
                     val isLiked = shortItem.watchUrl in likedVideoUrls || shortItem.shortsUrl in likedVideoUrls
 
                     val resolvedAvatar by produceState(
@@ -310,7 +352,7 @@ fun ShortsScreen(
                             .fillMaxSize()
                             .background(MonochromeColors.Obsidian)
                     ) {
-                        // Keep thumbnail visible until first video frame renders (eliminates black flash)
+                        // Crisp thumbnail stays cleanly visible until THIS Short's first video frame renders
                         AsyncImage(
                             model = shortItem.thumbnailUrl,
                             contentDescription = shortItem.title,
@@ -339,7 +381,7 @@ fun ShortsScreen(
                                 },
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .alpha(if (hasRenderedFirstFrame) 1f else 0f)
+                                    .alpha(if (isFrameReadyForThisPage) 1f else 0f)
                             )
                         }
 
@@ -395,35 +437,11 @@ fun ShortsScreen(
                             )
                         }
 
-                        if (isCurrent && (isResolvingCurrent || (isBufferingVideo && !hasRenderedFirstFrame))) {
+                        if (isCurrent && (isResolvingCurrent || (isBufferingVideo && !isFrameReadyForThisPage))) {
                             CircularProgressIndicator(
                                 color = MonochromeColors.PureLight,
                                 modifier = Modifier.align(Alignment.Center)
                             )
-                        } else if (isCurrent && streamErrorMessage != null) {
-                            FrostedGlassCard(
-                                modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .padding(horizontal = 32.dp)
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(18.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Text(
-                                        text = streamErrorMessage ?: "Playback failed",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MonochromeColors.PureLight
-                                    )
-                                    MonochromeGlassPill(
-                                        label = "Retry Short",
-                                        icon = Icons.Rounded.Refresh,
-                                        selected = true,
-                                        onClick = { prepareAndPlay(shortItem) }
-                                    )
-                                }
-                            }
                         } else if (isCurrent && isUserPaused) {
                             Box(
                                 modifier = Modifier
@@ -443,14 +461,14 @@ fun ShortsScreen(
                             }
                         }
 
-                        // Right-side monochrome action column
+                        // Right-side monochrome action column including Quality/Audio Options
                         Column(
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
                                 .navigationBarsPadding()
                                 .padding(end = 14.dp, bottom = 104.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             ShortsActionButton(
                                 icon = Icons.Rounded.ThumbUp,
@@ -482,6 +500,11 @@ fun ShortsScreen(
                                         )
                                     )
                                 }
+                            )
+                            ShortsActionButton(
+                                icon = Icons.Rounded.Tune,
+                                label = "Options",
+                                onClick = { showOptionsDialog = true }
                             )
                         }
 
@@ -547,7 +570,143 @@ fun ShortsScreen(
                         }
                     }
                 }
+
+                // Short Quality & Audio Track Options Dialog
+                val currentVid = settledId
+                val activeSource = currentVid?.let { resolvedCache[it] }
+                if (showOptionsDialog && currentVid != null && activeSource != null) {
+                    ShortsOptionsDialog(
+                        source = activeSource,
+                        onSelectQuality = { quality ->
+                            val updated = activeSource.copy(selectedQuality = quality)
+                            resolvedCache[currentVid] = updated
+                            val pos = shortsPlayer.currentPosition.coerceAtLeast(0L)
+                            buildAndStartSource(currentVid, updated, pos)
+                            showOptionsDialog = false
+                        },
+                        onSelectAudio = { audio ->
+                            val updated = activeSource.copy(selectedAudio = audio)
+                            resolvedCache[currentVid] = updated
+                            val pos = shortsPlayer.currentPosition.coerceAtLeast(0L)
+                            buildAndStartSource(currentVid, updated, pos)
+                            showOptionsDialog = false
+                        },
+                        onDismiss = { showOptionsDialog = false }
+                    )
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun ShortsOptionsDialog(
+    source: ShortStreamSource,
+    onSelectQuality: (VideoStreamOption) -> Unit,
+    onSelectAudio: (AudioStreamOption) -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        FrostedGlassCard(
+            shape = RoundedCornerShape(24.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 480.dp)
+                .background(Color(0xF00B0B0E), RoundedCornerShape(24.dp))
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Short Quality & Audio", style = MaterialTheme.typography.titleLarge)
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close",
+                            tint = MonochromeColors.Silver
+                        )
+                    }
+                }
+
+                HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
+                Text("Video Quality", style = MaterialTheme.typography.labelMedium, color = MonochromeColors.Silver)
+                if (source.videoStreams.isEmpty()) {
+                    Text("Auto quality (HLS)", style = MaterialTheme.typography.bodySmall)
+                } else {
+                    source.videoStreams.forEach { q ->
+                        val selected = q.id == source.selectedQuality?.id
+                        ShortOptionRow(
+                            title = q.qualityLabel,
+                            subtitle = "${q.formatName} • ${if (q.isVideoOnly) "HD" else "Muxed"}",
+                            selected = selected,
+                            onClick = { onSelectQuality(q) }
+                        )
+                    }
+                }
+
+                if (source.audioStreams.isNotEmpty()) {
+                    HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
+                    Text("Audio Track", style = MaterialTheme.typography.labelMedium, color = MonochromeColors.Silver)
+                    source.audioStreams.forEach { a ->
+                        val selected = a.id == source.selectedAudio?.id
+                        ShortOptionRow(
+                            title = a.shortLabel,
+                            subtitle = a.displayLabel,
+                            selected = selected,
+                            onClick = { onSelectAudio(a) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShortOptionRow(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) MonochromeColors.GlassFillHigh else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    color = MonochromeColors.PureLight,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                )
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = MonochromeColors.Silver
+            )
+        }
+        if (selected) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = "Selected",
+                tint = MonochromeColors.PureLight
+            )
         }
     }
 }

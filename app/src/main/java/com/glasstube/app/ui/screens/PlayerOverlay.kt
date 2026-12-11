@@ -1,6 +1,9 @@
 package com.glasstube.app.ui.screens
 
+import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
+import android.provider.Settings
 import android.view.LayoutInflater
 import android.view.TextureView
 import androidx.annotation.OptIn
@@ -47,9 +50,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.BlurOn
+import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ClosedCaption
+import androidx.compose.material.icons.rounded.ClosedCaptionOff
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
@@ -107,6 +114,7 @@ import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
@@ -116,11 +124,13 @@ import androidx.compose.ui.window.Dialog
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import com.glasstube.app.R
 import com.glasstube.app.data.account.LiveChatMessage
 import com.glasstube.app.data.extractor.AudioStreamOption
+import com.glasstube.app.data.extractor.SubtitleTrackOption
 import com.glasstube.app.data.extractor.VideoCommentItem
 import com.glasstube.app.data.extractor.VideoDetails
 import com.glasstube.app.data.extractor.VideoItem
@@ -145,6 +155,7 @@ private enum class PlayerMenuCategory(val label: String) {
     SPEED("Speed"),
     QUALITY("Quality"),
     AUDIO("Audio"),
+    CAPTIONS("Captions"),
     TOOLS("Tools")
 }
 
@@ -313,6 +324,7 @@ fun ExpandedPlayerScreen(
     isSubscribed: Boolean,
     isLiked: Boolean = false,
     isYouTubeConnected: Boolean = false,
+    ambientModeEnabled: Boolean = true,
     liveChatState: LiveChatUiState = LiveChatUiState(),
     commentsState: CommentsUiState = CommentsUiState(),
     skipSeconds: Int = 10,
@@ -322,6 +334,8 @@ fun ExpandedPlayerScreen(
     onSkipBy: (Long) -> Unit,
     onSelectQuality: (VideoStreamOption) -> Unit,
     onSelectAudioTrack: (AudioStreamOption) -> Unit,
+    onSelectSubtitle: (SubtitleTrackOption?) -> Unit = {},
+    onToggleAmbientMode: (Boolean) -> Unit = {},
     onSetPlaybackSpeed: (Float) -> Unit,
     onToggleAudioOnly: () -> Unit,
     onToggleFullscreen: () -> Unit,
@@ -344,6 +358,7 @@ fun ExpandedPlayerScreen(
     var showControls by remember { mutableStateOf(true) }
     var showUnifiedMenu by remember { mutableStateOf(false) }
     var showDownloadDialog by remember { mutableStateOf(false) }
+    var showCastDialog by remember { mutableStateOf(false) }
     var expandDescription by remember { mutableStateOf(false) }
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubPositionFraction by remember { mutableFloatStateOf(0f) }
@@ -369,8 +384,8 @@ fun ExpandedPlayerScreen(
     val topGlowColor by animateColorAsState(targetValue = rawTopGlow, animationSpec = tween(680), label = "ambientTop")
     val bottomGlowColor by animateColorAsState(targetValue = rawBottomGlow, animationSpec = tween(680), label = "ambientBottom")
 
-    LaunchedEffect(state.isFullscreen, state.isPlaying, state.isAudioOnly, state.isInPipMode, playerViewRef) {
-        if (!state.isFullscreen || state.isAudioOnly || state.isInPipMode) {
+    LaunchedEffect(state.isFullscreen, state.isPlaying, state.isAudioOnly, state.isInPipMode, ambientModeEnabled, playerViewRef) {
+        if (!state.isFullscreen || state.isAudioOnly || state.isInPipMode || !ambientModeEnabled) {
             return@LaunchedEffect
         }
         while (true) {
@@ -630,7 +645,7 @@ fun ExpandedPlayerScreen(
                         channelName = state.displayChannel
                     )
                 } else {
-                    if (state.isFullscreen && !state.isInPipMode) {
+                    if (state.isFullscreen && !state.isInPipMode && ambientModeEnabled) {
                         Canvas(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -680,6 +695,16 @@ fun ExpandedPlayerScreen(
                                 setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                                 setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
                                 setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                                subtitleView?.setStyle(
+                                    CaptionStyleCompat(
+                                        android.graphics.Color.WHITE,
+                                        android.graphics.Color.argb(175, 10, 10, 14),
+                                        android.graphics.Color.TRANSPARENT,
+                                        CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                                        android.graphics.Color.BLACK,
+                                        null
+                                    )
+                                )
                             }.also { playerViewRef = it }
                         },
                         update = { view ->
@@ -800,6 +825,13 @@ fun ExpandedPlayerScreen(
                         },
                         onMinimize = onMinimize,
                         onOpenUnifiedMenu = { showUnifiedMenu = true },
+                        onQuickToggleCaptions = {
+                            val subs = state.activeVideo?.subtitles.orEmpty()
+                            if (subs.isNotEmpty()) {
+                                val next = if (state.selectedSubtitle == null) subs.first() else null
+                                onSelectSubtitle(next)
+                            }
+                        },
                         onTogglePlayPause = onTogglePlayPause,
                         onToggleFullscreen = onToggleFullscreen
                     )
@@ -887,6 +919,7 @@ fun ExpandedPlayerScreen(
             state = state,
             isFillScreenMode = isFillScreenMode,
             zoomScale = zoomScale,
+            ambientModeEnabled = ambientModeEnabled,
             onToggleScreenMode = {
                 isFillScreenMode = !isFillScreenMode
                 zoomScale = 1.0f
@@ -900,6 +933,11 @@ fun ExpandedPlayerScreen(
             },
             onSetPlaybackSpeed = onSetPlaybackSpeed,
             onToggleAudioOnly = onToggleAudioOnly,
+            onToggleAmbientMode = { onToggleAmbientMode(!ambientModeEnabled) },
+            onOpenCast = {
+                showUnifiedMenu = false
+                showCastDialog = true
+            },
             onEnterPip = {
                 showUnifiedMenu = false
                 onEnterPip()
@@ -922,7 +960,15 @@ fun ExpandedPlayerScreen(
             onSelectAudioTrack = { track ->
                 onSelectAudioTrack(track)
             },
+            onSelectSubtitle = onSelectSubtitle,
             onDismiss = { showUnifiedMenu = false }
+        )
+    }
+
+    if (showCastDialog) {
+        CastDeviceDialog(
+            state = state,
+            onDismiss = { showCastDialog = false }
         )
     }
 
@@ -1055,6 +1101,7 @@ private fun PlayerHudOverlay(
     onScrubEnd: () -> Unit,
     onMinimize: () -> Unit,
     onOpenUnifiedMenu: () -> Unit,
+    onQuickToggleCaptions: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onToggleFullscreen: () -> Unit
 ) {
@@ -1068,7 +1115,7 @@ private fun PlayerHudOverlay(
             )
             .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
-        // Top HUD: Minimize + ONE unified control button for all settings/tools
+        // Top HUD: Minimize + Quick CC + ONE unified control button
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1084,17 +1131,37 @@ private fun PlayerHudOverlay(
                 )
             }
 
-            MonochromeGlassPill(
-                label = buildString {
-                    append(state.selectedQuality?.qualityLabel ?: "Auto")
-                    if (abs(state.playbackSpeed - 1.0f) >= 0.05f) {
-                        append(" • ${formatSpeedLabel(state.playbackSpeed)}")
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (state.activeVideo?.subtitles?.isNotEmpty() == true) {
+                    IconButton(onClick = onQuickToggleCaptions) {
+                        Icon(
+                            imageVector = if (state.selectedSubtitle != null) {
+                                Icons.Rounded.ClosedCaption
+                            } else {
+                                Icons.Rounded.ClosedCaptionOff
+                            },
+                            contentDescription = "Toggle Captions",
+                            tint = MonochromeColors.PureLight
+                        )
                     }
-                    if (state.isAudioOnly) append(" • Audio")
-                },
-                icon = Icons.Rounded.Tune,
-                onClick = onOpenUnifiedMenu
-            )
+                }
+
+                MonochromeGlassPill(
+                    label = buildString {
+                        append(state.selectedQuality?.qualityLabel ?: "Auto")
+                        if (abs(state.playbackSpeed - 1.0f) >= 0.05f) {
+                            append(" • ${formatSpeedLabel(state.playbackSpeed)}")
+                        }
+                        if (state.selectedSubtitle != null) append(" • CC")
+                        if (state.isAudioOnly) append(" • Audio")
+                    },
+                    icon = Icons.Rounded.Tune,
+                    onClick = onOpenUnifiedMenu
+                )
+            }
         }
 
         // Single clean Center Play / Pause button (left/right skip handled by double-tap)
@@ -1449,15 +1516,19 @@ private fun UnifiedPlayerMenuDialog(
     state: PlayerUiState,
     isFillScreenMode: Boolean,
     zoomScale: Float,
+    ambientModeEnabled: Boolean,
     onToggleScreenMode: () -> Unit,
     onResetZoom: () -> Unit,
     onSetPlaybackSpeed: (Float) -> Unit,
     onToggleAudioOnly: () -> Unit,
+    onToggleAmbientMode: () -> Unit,
+    onOpenCast: () -> Unit,
     onEnterPip: () -> Unit,
     onToggleFullscreen: () -> Unit,
     onSaveToPlaylist: (() -> Unit)?,
     onSelectQuality: (VideoStreamOption) -> Unit,
     onSelectAudioTrack: (AudioStreamOption) -> Unit,
+    onSelectSubtitle: (SubtitleTrackOption?) -> Unit,
     onDismiss: () -> Unit
 ) {
     val activeVideo = state.activeVideo
@@ -1509,6 +1580,7 @@ private fun UnifiedPlayerMenuDialog(
                             PlayerMenuCategory.SPEED -> Icons.Rounded.Speed
                             PlayerMenuCategory.QUALITY -> Icons.Rounded.Videocam
                             PlayerMenuCategory.AUDIO -> Icons.Rounded.Headphones
+                            PlayerMenuCategory.CAPTIONS -> Icons.Rounded.ClosedCaption
                             PlayerMenuCategory.TOOLS -> Icons.Rounded.Tune
                         }
                         MonochromeGlassPill(
@@ -1679,9 +1751,38 @@ private fun UnifiedPlayerMenuDialog(
                         }
                     }
 
+                    PlayerMenuCategory.CAPTIONS -> {
+                        Text(
+                            text = "Subtitles & Captions",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        val subs = activeVideo?.subtitles.orEmpty()
+                        if (subs.isEmpty()) {
+                            Text(
+                                text = "No captions are available for this video.",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        } else {
+                            QualityOptionRow(
+                                title = "Off",
+                                subtitle = "Disable closed captions",
+                                isSelected = state.selectedSubtitle == null,
+                                onClick = { onSelectSubtitle(null) }
+                            )
+                            subs.forEach { track ->
+                                QualityOptionRow(
+                                    title = track.displayName,
+                                    subtitle = track.languageCode.uppercase(Locale.US),
+                                    isSelected = track.id == state.selectedSubtitle?.id,
+                                    onClick = { onSelectSubtitle(track) }
+                                )
+                            }
+                        }
+                    }
+
                     PlayerMenuCategory.TOOLS -> {
                         Text(
-                            text = "Screen & Library",
+                            text = "Screen, Ambient & Cast",
                             style = MaterialTheme.typography.titleMedium
                         )
                         Row(
@@ -1690,6 +1791,17 @@ private fun UnifiedPlayerMenuDialog(
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            MonochromeGlassPill(
+                                label = if (ambientModeEnabled) "Ambient On" else "Ambient Off",
+                                icon = Icons.Rounded.BlurOn,
+                                selected = ambientModeEnabled,
+                                onClick = onToggleAmbientMode
+                            )
+                            MonochromeGlassPill(
+                                label = "Cast Video",
+                                icon = Icons.Rounded.Cast,
+                                onClick = onOpenCast
+                            )
                             MonochromeGlassPill(
                                 label = if (isFillScreenMode) "Original Ratio" else "Fill Screen",
                                 icon = Icons.Rounded.AspectRatio,
@@ -1726,6 +1838,127 @@ private fun UnifiedPlayerMenuDialog(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CastDeviceDialog(
+    state: PlayerUiState,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val activeVideo = state.activeVideo
+    val videoStreamUrl = state.selectedQuality?.url ?: activeVideo?.hlsUrl
+
+    Dialog(onDismissRequest = onDismiss) {
+        FrostedGlassCard(
+            shape = RoundedCornerShape(24.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color(0xF00B0B0E), RoundedCornerShape(24.dp))
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Cast,
+                            contentDescription = null,
+                            tint = MonochromeColors.PureLight
+                        )
+                        Text("Cast to Device", style = MaterialTheme.typography.headlineSmall)
+                    }
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close",
+                            tint = MonochromeColors.Silver
+                        )
+                    }
+                }
+
+                Text(
+                    text = state.displayTitle.ifBlank { "Active Video" },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MonochromeColors.Silver,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
+
+                QualityOptionRow(
+                    title = "Wireless Cast / Smart TV Screen",
+                    subtitle = "Open system Cast settings to mirror or connect to a TV",
+                    isSelected = false,
+                    onClick = {
+                        onDismiss()
+                        runCatching {
+                            context.startActivity(
+                                Intent(Settings.ACTION_CAST_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }.onFailure {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }
+                        }
+                    }
+                )
+
+                if (!videoStreamUrl.isNullOrBlank()) {
+                    QualityOptionRow(
+                        title = "Cast Stream to Receiver App",
+                        subtitle = "Send direct media stream to VLC, Web Video Caster, DLNA or TV player",
+                        isSelected = false,
+                        onClick = {
+                            onDismiss()
+                            val intent = Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(Uri.parse(videoStreamUrl), "video/*")
+                                putExtra("title", state.displayTitle)
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            runCatching {
+                                context.startActivity(
+                                    Intent.createChooser(intent, "Cast Stream").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }
+                        }
+                    )
+                }
+
+                if (activeVideo != null && activeVideo.url.isNotBlank()) {
+                    QualityOptionRow(
+                        title = "Send Link to TV / Nearby Device",
+                        subtitle = "Share YouTube video URL to Smart TV YouTube or Nearby Share",
+                        isSelected = false,
+                        onClick = {
+                            onDismiss()
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, activeVideo.title)
+                                putExtra(Intent.EXTRA_TEXT, activeVideo.url)
+                            }
+                            runCatching {
+                                context.startActivity(
+                                    Intent.createChooser(sendIntent, "Cast or Share Video").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }
+                        }
+                    )
                 }
             }
         }
