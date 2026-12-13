@@ -434,6 +434,19 @@ fun SearchScreen(
                 }
             }
         }
+
+        if (showFilterDialog) {
+            SearchFilterDialog(
+                state = state,
+                currentRegionCode = currentRegionCode,
+                onSelectTypeFilter = onSelectTypeFilter,
+                onSelectDurationFilter = onSelectDurationFilter,
+                onSelectSortFilter = onSelectSortFilter,
+                onSelectRegion = onSelectRegion,
+                onResetFilters = onResetFilters,
+                onDismiss = { showFilterDialog = false }
+            )
+        }
     }
 }
 
@@ -479,34 +492,17 @@ private fun SuggestionRow(
                 )
             }
         }
-                        IconButton(
-                            onClick = onFillClick,
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.NorthWest,
-                                contentDescription = "Fill query",
-                                tint = MonochromeColors.Silver,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
-            }
+        IconButton(
+            onClick = onFillClick,
+            modifier = Modifier.size(32.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.NorthWest,
+                contentDescription = "Fill query",
+                tint = MonochromeColors.Silver,
+                modifier = Modifier.size(18.dp)
+            )
         }
-    }
-
-    if (showFilterDialog) {
-        SearchFilterDialog(
-            state = state,
-            currentRegionCode = currentRegionCode,
-            onSelectTypeFilter = onSelectTypeFilter,
-            onSelectDurationFilter = onSelectDurationFilter,
-            onSelectSortFilter = onSelectSortFilter,
-            onSelectRegion = onSelectRegion,
-            onResetFilters = onResetFilters,
-            onDismiss = { showFilterDialog = false }
-        )
     }
 }
 
