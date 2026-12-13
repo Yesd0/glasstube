@@ -43,11 +43,21 @@ class YoutubeRepository(
     val downloader: OkHttpDownloader = OkHttpDownloader()
 ) {
     private val initialized = AtomicBoolean(false)
+    @Volatile
+    private var currentRegionCode: String = "US"
 
     fun ensureInitialized() {
         if (initialized.compareAndSet(false, true)) {
-            NewPipe.init(downloader, Localization("en", "US"), ContentCountry("US"))
+            NewPipe.init(downloader, Localization("en", currentRegionCode), ContentCountry(currentRegionCode))
         }
+    }
+
+    fun setContentRegion(regionCode: String) {
+        val clean = regionCode.trim().uppercase().ifBlank { "US" }
+        currentRegionCode = clean
+        ensureInitialized()
+        NewPipe.setPreferredContentCountry(ContentCountry(clean))
+        NewPipe.setPreferredLocalization(Localization("en", clean))
     }
 
     suspend fun fetchSearchSuggestions(query: String): List<String> = withContext(Dispatchers.IO) {
@@ -288,10 +298,21 @@ class YoutubeRepository(
         )
     }
 
-    suspend fun search(query: String, page: Page? = null): FeedPage = withContext(Dispatchers.IO) {
+    suspend fun search(
+        query: String,
+        page: Page? = null,
+        typeFilter: SearchTypeFilter = SearchTypeFilter.ALL
+    ): FeedPage = withContext(Dispatchers.IO) {
         ensureInitialized()
         val service = ServiceList.YouTube
-        val queryHandler = service.searchQHFactory.fromQuery(query.trim(), emptyList(), "")
+        val trimmed = query.trim()
+        val effectiveQuery = when (typeFilter) {
+            SearchTypeFilter.LIVE -> if (trimmed.contains("live", ignoreCase = true)) trimmed else "$trimmed live"
+            SearchTypeFilter.SHORTS -> if (trimmed.contains("short", ignoreCase = true)) trimmed else "$trimmed #shorts"
+            else -> trimmed
+        }
+        val contentFilters = listOfNotNull(typeFilter.contentFilter)
+        val queryHandler = service.searchQHFactory.fromQuery(effectiveQuery, contentFilters, "")
         if (page == null) {
             val info = SearchInfo.getInfo(service, queryHandler)
             mapInfoItems(info.relatedItems).copy(nextPage = info.nextPage)

@@ -55,6 +55,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.glasstube.app.data.extractor.AudioTrackPreferences
+import com.glasstube.app.data.extractor.ContentRegions
 import com.glasstube.app.data.local.AppIconOption
 import com.glasstube.app.data.local.AppSettingsState
 import com.glasstube.app.ui.theme.AmbientMonochromeBackdrop
@@ -73,6 +74,7 @@ fun SettingsScreen(
     onSelectDefaultQuality: (String) -> Unit,
     onSelectPreferredVideoAudio: (String) -> Unit = {},
     onSelectPreferredShortsAudio: (String) -> Unit = {},
+    onSelectContentRegion: (String) -> Unit = {},
     onSelectSkipSeconds: (Int) -> Unit,
     onToggleAutoPip: (Boolean) -> Unit,
     onToggleStartAudioOnly: (Boolean) -> Unit,
@@ -314,6 +316,35 @@ fun SettingsScreen(
                                 label = lang.label,
                                 selected = state.preferredShortsAudioCode == lang.code,
                                 onClick = { onSelectPreferredShortsAudio(lang.code) }
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Content Region", style = MaterialTheme.typography.labelSmall)
+                        Text(
+                            text = ContentRegions.labelForCode(state.contentRegionCode),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MonochromeColors.PureLight
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ContentRegions.OPTIONS.forEach { region ->
+                            MonochromeGlassPill(
+                                label = "${region.label} (${region.code})",
+                                selected = state.contentRegionCode == region.code,
+                                onClick = { onSelectContentRegion(region.code) }
                             )
                         }
                     }

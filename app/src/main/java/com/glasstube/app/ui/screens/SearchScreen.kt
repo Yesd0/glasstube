@@ -3,6 +3,7 @@ package com.glasstube.app.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -21,18 +23,22 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.NorthWest
 import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -43,17 +49,25 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import com.glasstube.app.data.extractor.ContentRegions
+import com.glasstube.app.data.extractor.SearchDurationFilter
+import com.glasstube.app.data.extractor.SearchSortFilter
+import com.glasstube.app.data.extractor.SearchTypeFilter
 import com.glasstube.app.data.local.SearchHistoryEntity
 import com.glasstube.app.shorts.ShortItem
 import com.glasstube.app.ui.SearchUiState
@@ -70,10 +84,16 @@ import com.glasstube.app.ui.theme.MonochromeGlassPill
 fun SearchScreen(
     state: SearchUiState,
     searchHistory: List<SearchHistoryEntity>,
+    currentRegionCode: String = "US",
     onQueryChange: (String) -> Unit,
     onSubmit: (String) -> Unit,
     onClearQuery: () -> Unit,
     onDeleteHistory: (String) -> Unit,
+    onSelectTypeFilter: (SearchTypeFilter) -> Unit = {},
+    onSelectDurationFilter: (SearchDurationFilter) -> Unit = {},
+    onSelectSortFilter: (SearchSortFilter) -> Unit = {},
+    onSelectRegion: (String) -> Unit = {},
+    onResetFilters: () -> Unit = {},
     onVideoClick: (String) -> Unit,
     onShortClick: (ShortItem) -> Unit = {},
     onChannelClick: (String) -> Unit,
@@ -85,6 +105,10 @@ fun SearchScreen(
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val resultsListState = rememberLazyListState()
+    var showFilterDialog by remember { mutableStateOf(false) }
+    val hasActiveFilter = state.typeFilter != SearchTypeFilter.ALL ||
+        state.durationFilter != SearchDurationFilter.ANY ||
+        state.sortFilter != SearchSortFilter.RELEVANCE
 
     val shouldLoadMore by remember {
         derivedStateOf {
@@ -191,6 +215,58 @@ fun SearchScreen(
                             modifier = Modifier.size(18.dp)
                         )
                     }
+                }
+
+                IconButton(onClick = { showFilterDialog = true }) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = "Search Filters",
+                        tint = if (hasActiveFilter) MonochromeColors.PureLight else MonochromeColors.Silver
+                    )
+                }
+            }
+
+            // Quick Search Type, Filters & Region Pills Row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                MonochromeGlassPill(
+                    label = if (hasActiveFilter) "Filters On" else "Filters",
+                    icon = Icons.Rounded.Tune,
+                    selected = hasActiveFilter,
+                    onClick = { showFilterDialog = true }
+                )
+                MonochromeGlassPill(
+                    label = "Region: $currentRegionCode",
+                    icon = Icons.Rounded.Public,
+                    selected = currentRegionCode != "US",
+                    onClick = { showFilterDialog = true }
+                )
+                SearchTypeFilter.entries.forEach { tf ->
+                    MonochromeGlassPill(
+                        label = tf.label,
+                        selected = state.typeFilter == tf,
+                        onClick = { onSelectTypeFilter(tf) }
+                    )
+                }
+                if (state.durationFilter != SearchDurationFilter.ANY) {
+                    MonochromeGlassPill(
+                        label = state.durationFilter.label,
+                        selected = true,
+                        onClick = { showFilterDialog = true }
+                    )
+                }
+                if (state.sortFilter != SearchSortFilter.RELEVANCE) {
+                    MonochromeGlassPill(
+                        label = state.sortFilter.label,
+                        selected = true,
+                        onClick = { showFilterDialog = true }
+                    )
                 }
             }
 
@@ -403,16 +479,173 @@ private fun SuggestionRow(
                 )
             }
         }
-        IconButton(
-            onClick = onFillClick,
-            modifier = Modifier.size(32.dp)
+                        IconButton(
+                            onClick = onFillClick,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.NorthWest,
+                                contentDescription = "Fill query",
+                                tint = MonochromeColors.Silver,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showFilterDialog) {
+        SearchFilterDialog(
+            state = state,
+            currentRegionCode = currentRegionCode,
+            onSelectTypeFilter = onSelectTypeFilter,
+            onSelectDurationFilter = onSelectDurationFilter,
+            onSelectSortFilter = onSelectSortFilter,
+            onSelectRegion = onSelectRegion,
+            onResetFilters = onResetFilters,
+            onDismiss = { showFilterDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun SearchFilterDialog(
+    state: SearchUiState,
+    currentRegionCode: String,
+    onSelectTypeFilter: (SearchTypeFilter) -> Unit,
+    onSelectDurationFilter: (SearchDurationFilter) -> Unit,
+    onSelectSortFilter: (SearchSortFilter) -> Unit,
+    onSelectRegion: (String) -> Unit,
+    onResetFilters: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        FrostedGlassCard(
+            shape = RoundedCornerShape(26.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 560.dp)
+                .background(Color(0xF20B0B0F), RoundedCornerShape(26.dp))
         ) {
-            Icon(
-                imageVector = Icons.Rounded.NorthWest,
-                contentDescription = "Fill query",
-                tint = MonochromeColors.Silver,
-                modifier = Modifier.size(18.dp)
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Search Filters & Region", style = MaterialTheme.typography.titleLarge)
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close",
+                            tint = MonochromeColors.Silver
+                        )
+                    }
+                }
+
+                HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
+                Text("Result Type", style = MaterialTheme.typography.labelMedium, color = MonochromeColors.Silver)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SearchTypeFilter.entries.forEach { tf ->
+                        MonochromeGlassPill(
+                            label = tf.label,
+                            selected = state.typeFilter == tf,
+                            onClick = { onSelectTypeFilter(tf) }
+                        )
+                    }
+                }
+
+                HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
+                Text("Video Duration", style = MaterialTheme.typography.labelMedium, color = MonochromeColors.Silver)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SearchDurationFilter.entries.forEach { df ->
+                        MonochromeGlassPill(
+                            label = df.label,
+                            selected = state.durationFilter == df,
+                            onClick = { onSelectDurationFilter(df) }
+                        )
+                    }
+                }
+
+                HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
+                Text("Sort Order", style = MaterialTheme.typography.labelMedium, color = MonochromeColors.Silver)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SearchSortFilter.entries.forEach { sf ->
+                        MonochromeGlassPill(
+                            label = sf.label,
+                            selected = state.sortFilter == sf,
+                            onClick = { onSelectSortFilter(sf) }
+                        )
+                    }
+                }
+
+                HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Search & Content Region", style = MaterialTheme.typography.labelMedium, color = MonochromeColors.Silver)
+                    Text(
+                        text = ContentRegions.labelForCode(currentRegionCode),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MonochromeColors.PureLight
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ContentRegions.OPTIONS.forEach { region ->
+                        MonochromeGlassPill(
+                            label = "${region.label} (${region.code})",
+                            selected = currentRegionCode == region.code,
+                            onClick = { onSelectRegion(region.code) }
+                        )
+                    }
+                }
+
+                HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    MonochromeGlassPill(
+                        label = "Reset Filters",
+                        onClick = onResetFilters
+                    )
+                    MonochromeGlassPill(
+                        label = "Apply",
+                        selected = true,
+                        onClick = onDismiss
+                    )
+                }
+            }
         }
     }
 }

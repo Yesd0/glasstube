@@ -62,6 +62,7 @@ data class AppSettingsState(
     val defaultQualityLabel: String = "Auto",
     val preferredVideoAudioCode: String = "default",
     val preferredShortsAudioCode: String = "default",
+    val contentRegionCode: String = "US",
     val skipSeconds: Int = 10,
     val autoPip: Boolean = true,
     val startAudioOnly: Boolean = false,
@@ -89,6 +90,7 @@ class AppSettingsRepository(context: Context) {
         defaultQualityLabel = prefs.getString(KEY_QUALITY, "Auto") ?: "Auto",
         preferredVideoAudioCode = prefs.getString(KEY_VIDEO_AUDIO_LANG, "default") ?: "default",
         preferredShortsAudioCode = prefs.getString(KEY_SHORTS_AUDIO_LANG, "default") ?: "default",
+        contentRegionCode = prefs.getString(KEY_REGION, "US") ?: "US",
         skipSeconds = prefs.getInt(KEY_SKIP_SECONDS, 10),
         autoPip = prefs.getBoolean(KEY_AUTO_PIP, true),
         startAudioOnly = prefs.getBoolean(KEY_AUDIO_ONLY, false),
@@ -130,6 +132,12 @@ class AppSettingsRepository(context: Context) {
         val clean = languageCode.trim().lowercase().ifBlank { "default" }
         prefs.edit().putString(KEY_SHORTS_AUDIO_LANG, clean).apply()
         _state.value = _state.value.copy(preferredShortsAudioCode = clean)
+    }
+
+    fun setContentRegion(regionCode: String) {
+        val clean = regionCode.trim().uppercase().ifBlank { "US" }
+        prefs.edit().putString(KEY_REGION, clean).apply()
+        _state.value = _state.value.copy(contentRegionCode = clean)
     }
 
     fun setSkipSeconds(seconds: Int) {
@@ -226,6 +234,7 @@ class AppSettingsRepository(context: Context) {
         private const val KEY_QUALITY = "default_quality"
         private const val KEY_VIDEO_AUDIO_LANG = "preferred_video_audio_lang"
         private const val KEY_SHORTS_AUDIO_LANG = "preferred_shorts_audio_lang"
+        private const val KEY_REGION = "content_region_code"
         private const val KEY_SKIP_SECONDS = "skip_seconds"
         private const val KEY_AUTO_PIP = "auto_pip"
         private const val KEY_AUDIO_ONLY = "start_audio_only"

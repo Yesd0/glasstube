@@ -194,8 +194,14 @@ fun PixcleTubeTvRoot(
                         TvSearchScreen(
                             searchState = searchState,
                             recentHistory = searchHistory,
+                            currentRegionCode = appSettings.contentRegionCode,
                             onQueryChange = viewModel::updateSearchQuery,
                             onSubmitSearch = viewModel::submitSearch,
+                            onSelectTypeFilter = viewModel::setSearchTypeFilter,
+                            onSelectDurationFilter = viewModel::setSearchDurationFilter,
+                            onSelectSortFilter = viewModel::setSearchSortFilter,
+                            onSelectRegion = viewModel::setContentRegion,
+                            onResetFilters = viewModel::resetSearchFilters,
                             onLoadMore = viewModel::loadMoreSearch,
                             onPlayVideo = viewModel::playVideo,
                             onOpenShort = { s ->
@@ -301,6 +307,7 @@ fun PixcleTubeTvRoot(
                 onSelectDefaultQuality = viewModel::setDefaultQuality,
                 onSelectPreferredVideoAudio = viewModel::setPreferredVideoAudio,
                 onSelectPreferredShortsAudio = viewModel::setPreferredShortsAudio,
+                onSelectContentRegion = viewModel::setContentRegion,
                 onSelectSkipSeconds = viewModel::setSkipSeconds,
                 onToggleStartAudioOnly = viewModel::setStartAudioOnly,
                 onToggleAmbientMode = viewModel::setAmbientModeEnabled,

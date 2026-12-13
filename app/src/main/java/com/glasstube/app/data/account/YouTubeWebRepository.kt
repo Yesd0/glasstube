@@ -92,6 +92,13 @@ class YouTubeWebRepository(context: Context) {
     @Volatile
     private var cachedClientVersion: String? = null
 
+    @Volatile
+    private var regionCode: String = "US"
+
+    fun setContentRegion(code: String) {
+        regionCode = code.trim().uppercase().ifBlank { "US" }
+    }
+
     fun getCurrentAccount(): YouTubeAccountInfo = _accountInfo.value
 
     fun getStoredCookies(): String = prefs.getString(KEY_COOKIES, "").orEmpty()
@@ -764,7 +771,7 @@ class YouTubeWebRepository(context: Context) {
             .put("clientName", "WEB")
             .put("clientVersion", cachedClientVersion ?: FALLBACK_CLIENT_VERSION)
             .put("hl", "en")
-            .put("gl", "US")
+            .put("gl", regionCode)
         val bodyJson = JSONObject(payload.toString())
             .put("context", JSONObject().put("client", clientObj))
 

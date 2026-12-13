@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,33 +18,43 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Backspace
 import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SpaceBar
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
@@ -52,10 +63,16 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import coil3.compose.AsyncImage
+import com.glasstube.app.data.extractor.ContentRegions
+import com.glasstube.app.data.extractor.SearchDurationFilter
+import com.glasstube.app.data.extractor.SearchSortFilter
+import com.glasstube.app.data.extractor.SearchTypeFilter
 import com.glasstube.app.data.local.SearchHistoryEntity
 import com.glasstube.app.shorts.ShortItem
 import com.glasstube.app.ui.SearchUiState
+import com.glasstube.app.ui.theme.FrostedGlassCard
 import com.glasstube.app.ui.theme.MonochromeColors
 import com.glasstube.app.util.Formatters
 
@@ -77,14 +94,24 @@ private val TV_KEY_ROWS = listOf(
 fun TvSearchScreen(
     searchState: SearchUiState,
     recentHistory: List<SearchHistoryEntity>,
+    currentRegionCode: String = "US",
     onQueryChange: (String) -> Unit,
     onSubmitSearch: (String) -> Unit,
+    onSelectTypeFilter: (SearchTypeFilter) -> Unit = {},
+    onSelectDurationFilter: (SearchDurationFilter) -> Unit = {},
+    onSelectSortFilter: (SearchSortFilter) -> Unit = {},
+    onSelectRegion: (String) -> Unit = {},
+    onResetFilters: () -> Unit = {},
     onLoadMore: () -> Unit,
     onPlayVideo: (String) -> Unit,
     onOpenShort: (ShortItem) -> Unit,
     onOpenChannel: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var showFilterDialog by remember { mutableStateOf(false) }
+    val hasActiveFilter = searchState.typeFilter != SearchTypeFilter.ALL ||
+        searchState.durationFilter != SearchDurationFilter.ANY ||
+        searchState.sortFilter != SearchSortFilter.RELEVANCE
     val voiceLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { res ->
@@ -207,6 +234,25 @@ fun TvSearchScreen(
                     selected = true,
                     size = 42.dp,
                     onClick = { onSubmitSearch(searchState.query) }
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                TvPillButton(
+                    label = if (hasActiveFilter) "Filters On" else "Filters",
+                    icon = Icons.Rounded.Tune,
+                    selected = hasActiveFilter,
+                    onClick = { showFilterDialog = true },
+                    modifier = Modifier.weight(1f)
+                )
+                TvPillButton(
+                    label = "Region: $currentRegionCode",
+                    selected = currentRegionCode != "US",
+                    onClick = { showFilterDialog = true },
+                    modifier = Modifier.weight(1f)
                 )
             }
 
@@ -445,6 +491,131 @@ fun TvSearchScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    if (showFilterDialog) {
+        TvSearchFilterDialog(
+            state = searchState,
+            currentRegionCode = currentRegionCode,
+            onSelectTypeFilter = onSelectTypeFilter,
+            onSelectDurationFilter = onSelectDurationFilter,
+            onSelectSortFilter = onSelectSortFilter,
+            onSelectRegion = onSelectRegion,
+            onResetFilters = onResetFilters,
+            onDismiss = { showFilterDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun TvSearchFilterDialog(
+    state: SearchUiState,
+    currentRegionCode: String,
+    onSelectTypeFilter: (SearchTypeFilter) -> Unit,
+    onSelectDurationFilter: (SearchDurationFilter) -> Unit,
+    onSelectSortFilter: (SearchSortFilter) -> Unit,
+    onSelectRegion: (String) -> Unit,
+    onResetFilters: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        FrostedGlassCard(
+            shape = RoundedCornerShape(24.dp),
+            modifier = Modifier
+                .width(620.dp)
+                .heightIn(max = 560.dp)
+                .background(Color(0xF50B0B0F), RoundedCornerShape(24.dp))
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Search Filters & Region", style = MaterialTheme.typography.headlineSmall)
+                    TvCircleButton(icon = Icons.Rounded.Close, contentDescription = "Close", size = 38.dp, onClick = onDismiss)
+                }
+
+                HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
+                Text("Result Type", style = MaterialTheme.typography.labelMedium, color = MonochromeColors.Silver)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SearchTypeFilter.entries.forEach { tf ->
+                        TvPillButton(
+                            label = tf.label,
+                            selected = state.typeFilter == tf,
+                            onClick = { onSelectTypeFilter(tf) }
+                        )
+                    }
+                }
+
+                HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
+                Text("Video Duration", style = MaterialTheme.typography.labelMedium, color = MonochromeColors.Silver)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SearchDurationFilter.entries.forEach { df ->
+                        TvPillButton(
+                            label = df.label,
+                            selected = state.durationFilter == df,
+                            onClick = { onSelectDurationFilter(df) }
+                        )
+                    }
+                }
+
+                HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
+                Text("Sort Order", style = MaterialTheme.typography.labelMedium, color = MonochromeColors.Silver)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SearchSortFilter.entries.forEach { sf ->
+                        TvPillButton(
+                            label = sf.label,
+                            selected = state.sortFilter == sf,
+                            onClick = { onSelectSortFilter(sf) }
+                        )
+                    }
+                }
+
+                HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
+                Text(
+                    text = "Region: ${ContentRegions.labelForCode(currentRegionCode)}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MonochromeColors.PureLight
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ContentRegions.OPTIONS.forEach { reg ->
+                        TvPillButton(
+                            label = "${reg.label} (${reg.code})",
+                            selected = currentRegionCode == reg.code,
+                            onClick = { onSelectRegion(reg.code) }
+                        )
+                    }
+                }
+
+                HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    TvPillButton(label = "Reset Filters", onClick = onResetFilters)
+                    TvPillButton(label = "Done", selected = true, onClick = onDismiss)
                 }
             }
         }

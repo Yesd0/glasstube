@@ -44,6 +44,10 @@ class GlassTubeApplication : Application() {
         accountRepository = AccountRepository(this)
         youtubeWebRepository = YouTubeWebRepository(this)
         appSettingsRepository = AppSettingsRepository(this)
+        val initialRegion = appSettingsRepository.state.value.contentRegionCode
+        youtubeRepository.setContentRegion(initialRegion)
+        youtubeWebRepository.setContentRegion(initialRegion)
+        shortsRepository.setContentRegion(initialRegion)
         playerManager = PlayerManager(
             context = this,
             repository = youtubeRepository,

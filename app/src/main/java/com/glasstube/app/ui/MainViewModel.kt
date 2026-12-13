@@ -15,6 +15,9 @@ import com.glasstube.app.shorts.ShortItem
 import com.glasstube.app.ui.screens.YouTubeWebSheetMode
 import com.glasstube.app.data.extractor.ChannelDetails
 import com.glasstube.app.data.extractor.ChannelSearchItem
+import com.glasstube.app.data.extractor.SearchDurationFilter
+import com.glasstube.app.data.extractor.SearchSortFilter
+import com.glasstube.app.data.extractor.SearchTypeFilter
 import com.glasstube.app.data.extractor.VideoCommentItem
 import com.glasstube.app.data.extractor.VideoDetails
 import com.glasstube.app.data.extractor.VideoItem
@@ -88,6 +91,12 @@ data class SearchUiState(
     val continuationQuery: String? = null,
     val triedContinuationQueries: Set<String> = emptySet(),
     val suggestions: List<String> = emptyList(),
+    val typeFilter: SearchTypeFilter = SearchTypeFilter.ALL,
+    val durationFilter: SearchDurationFilter = SearchDurationFilter.ANY,
+    val sortFilter: SearchSortFilter = SearchSortFilter.RELEVANCE,
+    val rawVideos: List<VideoItem> = emptyList(),
+    val rawShorts: List<ShortItem> = emptyList(),
+    val rawChannels: List<ChannelSearchItem> = emptyList(),
     val videos: List<VideoItem> = emptyList(),
     val shorts: List<ShortItem> = emptyList(),
     val channels: List<ChannelSearchItem> = emptyList(),
@@ -476,6 +485,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         playerManager.applyPreferredAudioLanguage(code)
     }
     fun setPreferredShortsAudio(code: String) = settingsRepository.setPreferredShortsAudio(code)
+    fun setContentRegion(code: String) {
+        val clean = code.trim().uppercase().ifBlank { "US" }
+        settingsRepository.setContentRegion(clean)
+        repository.setContentRegion(clean)
+        youtubeWebRepository.setContentRegion(clean)
+        shortsRepository.setContentRegion(clean)
+        if (!_searchState.value.activeQuery.isNullOrBlank()) {
+            submitSearch(_searchState.value.activeQuery!!)
+        }
+        val activeFilter = _homeState.value.activeFilterKey
+        if (activeFilter != "for_you") {
+            selectHomeFilter(activeFilter)
+        }
+    }
     fun setSkipSeconds(sec: Int) = settingsRepository.setSkipSeconds(sec)
     fun setAutoPip(enabled: Boolean) = settingsRepository.setAutoPip(enabled)
     fun setStartAudioOnly(enabled: Boolean) = settingsRepository.setStartAudioOnly(enabled)
@@ -1031,7 +1054,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 query = query,
                 activeQuery = if (query.isBlank()) null else it.activeQuery,
+                rawVideos = if (query.isBlank()) emptyList() else it.rawVideos,
+                rawShorts = if (query.isBlank()) emptyList() else it.rawShorts,
+                rawChannels = if (query.isBlank()) emptyList() else it.rawChannels,
                 videos = if (query.isBlank()) emptyList() else it.videos,
+                shorts = if (query.isBlank()) emptyList() else it.shorts,
                 channels = if (query.isBlank()) emptyList() else it.channels
             )
         }
@@ -1050,10 +1077,97 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setSearchTypeFilter(filter: SearchTypeFilter) {
+        _searchState.update { it.copy(typeFilter = filter) }
+        val q = _searchState.value.activeQuery
+        if (!q.isNullOrBlank()) {
+            submitSearch(q)
+        }
+    }
+
+    fun setSearchDurationFilter(filter: SearchDurationFilter) {
+        _searchState.update { applyFiltersToSearchState(it.copy(durationFilter = filter)) }
+    }
+
+    fun setSearchSortFilter(filter: SearchSortFilter) {
+        _searchState.update { applyFiltersToSearchState(it.copy(sortFilter = filter)) }
+    }
+
+    fun resetSearchFilters() {
+        val hadTypeChange = _searchState.value.typeFilter != SearchTypeFilter.ALL
+        _searchState.update {
+            applyFiltersToSearchState(
+                it.copy(
+                    typeFilter = SearchTypeFilter.ALL,
+                    durationFilter = SearchDurationFilter.ANY,
+                    sortFilter = SearchSortFilter.RELEVANCE
+                )
+            )
+        }
+        val q = _searchState.value.activeQuery
+        if (hadTypeChange && !q.isNullOrBlank()) {
+            submitSearch(q)
+        }
+    }
+
+    private fun applyFiltersToSearchState(state: SearchUiState): SearchUiState {
+        val blocked = _unplayableShortIds.value
+        val showChannels = state.typeFilter == SearchTypeFilter.ALL || state.typeFilter == SearchTypeFilter.CHANNELS
+        val showShorts = state.typeFilter == SearchTypeFilter.ALL || state.typeFilter == SearchTypeFilter.SHORTS
+        val showVideos = state.typeFilter != SearchTypeFilter.CHANNELS && state.typeFilter != SearchTypeFilter.SHORTS
+
+        val filteredChannels = if (showChannels) state.rawChannels else emptyList()
+        val filteredShorts = if (showShorts) state.rawShorts.filter { it.videoId !in blocked } else emptyList()
+
+        val durationMatched = if (!showVideos) {
+            emptyList()
+        } else {
+            val typeFiltered = when (state.typeFilter) {
+                SearchTypeFilter.LIVE -> state.rawVideos.filter { it.isLive }.ifEmpty { state.rawVideos }
+                else -> state.rawVideos
+            }
+            when (state.durationFilter) {
+                SearchDurationFilter.ANY -> typeFiltered
+                SearchDurationFilter.SHORT -> typeFiltered.filter { it.durationSeconds in 1L..240L }
+                SearchDurationFilter.MEDIUM -> typeFiltered.filter { it.durationSeconds in 241L..1200L }
+                SearchDurationFilter.LONG -> typeFiltered.filter { it.durationSeconds > 1200L }
+            }
+        }
+
+        val sortedVideos = when (state.sortFilter) {
+            SearchSortFilter.RELEVANCE -> durationMatched
+            SearchSortFilter.MOST_VIEWED -> durationMatched.sortedByDescending { it.viewCount }
+            SearchSortFilter.NEWEST -> durationMatched.sortedBy { uploadedRecencyRank(it.uploadedText) }
+        }
+
+        return state.copy(
+            videos = sortedVideos,
+            shorts = filteredShorts,
+            channels = filteredChannels
+        )
+    }
+
+    private fun uploadedRecencyRank(uploadedText: String): Long {
+        val t = uploadedText.lowercase().trim()
+        val num = Regex("""(\d+)""").find(t)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 999L
+        return when {
+            t.contains("live") || t.contains("stream") -> 0L
+            t.contains("second") -> num
+            t.contains("minute") -> num * 60L
+            t.contains("hour") -> num * 3_600L
+            t.contains("day") -> num * 86_400L
+            t.contains("week") -> num * 604_800L
+            t.contains("month") -> num * 2_592_000L
+            t.contains("year") -> num * 31_536_000L
+            else -> Long.MAX_VALUE
+        }
+    }
+
     fun submitSearch(query: String = _searchState.value.query) {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return
         suggestionsJob?.cancel()
+        val typeFilter = _searchState.value.typeFilter
 
         viewModelScope.launch {
             database.searchHistoryDao().upsert(SearchHistoryEntity(query = trimmed))
@@ -1067,6 +1181,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     suggestions = emptyList(),
                     isLoading = true,
                     errorMessage = null,
+                    rawVideos = emptyList(),
+                    rawShorts = emptyList(),
+                    rawChannels = emptyList(),
                     videos = emptyList(),
                     shorts = emptyList(),
                     channels = emptyList(),
@@ -1074,16 +1191,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             runCatching {
-                repository.search(trimmed, null)
+                repository.search(trimmed, null, typeFilter)
             }.onSuccess { page ->
-                val blocked = _unplayableShortIds.value
-                _searchState.update {
-                    it.copy(
-                        videos = page.videos,
-                        shorts = page.shorts.filter { s -> s.videoId !in blocked },
-                        channels = page.channels,
-                        nextPage = page.nextPage,
-                        isLoading = false
+                _searchState.update { current ->
+                    applyFiltersToSearchState(
+                        current.copy(
+                            rawVideos = page.videos,
+                            rawShorts = page.shorts,
+                            rawChannels = page.channels,
+                            nextPage = page.nextPage,
+                            isLoading = false
+                        )
                     )
                 }
             }.onFailure { err ->
@@ -1106,23 +1224,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _searchState.update { it.copy(isLoadingMore = true) }
             val currentQuery = state.continuationQuery ?: baseQuery
             val page = state.nextPage
+            val typeFilter = state.typeFilter
 
             if (page != null) {
-                val more = runCatching { repository.search(currentQuery, page) }.getOrNull()
-                if (more != null && (more.videos.isNotEmpty() || more.shorts.isNotEmpty())) {
+                val more = runCatching { repository.search(currentQuery, page, typeFilter) }.getOrNull()
+                if (more != null && (more.videos.isNotEmpty() || more.shorts.isNotEmpty() || more.channels.isNotEmpty())) {
                     var newlyAdded = false
-                    val blocked = _unplayableShortIds.value
                     _searchState.update { current ->
-                        val merged = (current.videos + more.videos).distinctBy { it.url }
-                        val mergedShorts = (current.shorts + more.shorts.filter { s -> s.videoId !in blocked })
-                            .distinctBy { it.videoId }
-                        newlyAdded = merged.size > current.videos.size || mergedShorts.size > current.shorts.size
-                        current.copy(
-                            videos = merged,
-                            shorts = mergedShorts,
-                            channels = (current.channels + more.channels).distinctBy { it.url },
-                            nextPage = more.nextPage,
-                            isLoadingMore = false
+                        val mergedRawVideos = (current.rawVideos + more.videos).distinctBy { it.url }
+                        val mergedRawShorts = (current.rawShorts + more.shorts).distinctBy { it.videoId }
+                        val mergedRawChannels = (current.rawChannels + more.channels).distinctBy { it.url }
+                        newlyAdded = mergedRawVideos.size > current.rawVideos.size ||
+                            mergedRawShorts.size > current.rawShorts.size ||
+                            mergedRawChannels.size > current.rawChannels.size
+                        applyFiltersToSearchState(
+                            current.copy(
+                                rawVideos = mergedRawVideos,
+                                rawShorts = mergedRawShorts,
+                                rawChannels = mergedRawChannels,
+                                nextPage = more.nextPage,
+                                isLoadingMore = false
+                            )
                         )
                     }
                     if (newlyAdded) return@launch
@@ -1145,23 +1267,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 it.trim().lowercase() !in _searchState.value.triedContinuationQueries
             } ?: "$baseQuery ${(candidates.size + _searchState.value.triedContinuationQueries.size)}"
 
-            val nextBatch = runCatching { repository.search(nextQuery, null) }.getOrNull()
-            val blocked = _unplayableShortIds.value
+            val nextBatch = runCatching { repository.search(nextQuery, null, typeFilter) }.getOrNull()
             _searchState.update { current ->
-                val merged = if (nextBatch != null) {
-                    (current.videos + nextBatch.videos).distinctBy { it.url }
-                } else current.videos
-                val mergedShorts = if (nextBatch != null) {
-                    (current.shorts + nextBatch.shorts.filter { s -> s.videoId !in blocked })
-                        .distinctBy { it.videoId }
-                } else current.shorts
-                current.copy(
-                    videos = merged,
-                    shorts = mergedShorts,
-                    continuationQuery = nextQuery,
-                    triedContinuationQueries = current.triedContinuationQueries + nextQuery.trim().lowercase(),
-                    nextPage = nextBatch?.nextPage,
-                    isLoadingMore = false
+                val mergedRawVideos = if (nextBatch != null) {
+                    (current.rawVideos + nextBatch.videos).distinctBy { it.url }
+                } else current.rawVideos
+                val mergedRawShorts = if (nextBatch != null) {
+                    (current.rawShorts + nextBatch.shorts).distinctBy { it.videoId }
+                } else current.rawShorts
+                val mergedRawChannels = if (nextBatch != null) {
+                    (current.rawChannels + nextBatch.channels).distinctBy { it.url }
+                } else current.rawChannels
+                applyFiltersToSearchState(
+                    current.copy(
+                        rawVideos = mergedRawVideos,
+                        rawShorts = mergedRawShorts,
+                        rawChannels = mergedRawChannels,
+                        continuationQuery = nextQuery,
+                        triedContinuationQueries = current.triedContinuationQueries + nextQuery.trim().lowercase(),
+                        nextPage = nextBatch?.nextPage,
+                        isLoadingMore = false
+                    )
                 )
             }
         }
@@ -1173,7 +1299,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 query = "",
                 activeQuery = null,
                 suggestions = emptyList(),
+                rawVideos = emptyList(),
+                rawShorts = emptyList(),
+                rawChannels = emptyList(),
                 videos = emptyList(),
+                shorts = emptyList(),
                 channels = emptyList(),
                 nextPage = null,
                 errorMessage = null
@@ -1474,7 +1604,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun playVideo(videoUrl: String) {
-        _searchState.update { it.copy(isOpen = false) }
         val defaultAudioOnly = if (playerManager.uiState.value.hasActiveSession) {
             playerManager.uiState.value.isAudioOnly
         } else {

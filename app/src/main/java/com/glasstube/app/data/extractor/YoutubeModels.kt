@@ -195,6 +195,57 @@ object AudioTrackPreferences {
     }
 }
 
+enum class SearchTypeFilter(val label: String, val contentFilter: String?) {
+    ALL("All", null),
+    VIDEOS("Videos", "videos"),
+    SHORTS("Shorts", "videos"),
+    CHANNELS("Channels", "channels"),
+    LIVE("Live", "videos")
+}
+
+enum class SearchDurationFilter(val label: String) {
+    ANY("Any length"),
+    SHORT("Under 4m"),
+    MEDIUM("4 - 20m"),
+    LONG("20m+")
+}
+
+enum class SearchSortFilter(val label: String) {
+    RELEVANCE("Relevance"),
+    NEWEST("Upload date"),
+    MOST_VIEWED("View count")
+}
+
+data class ContentRegionOption(
+    val code: String,
+    val label: String
+)
+
+object ContentRegions {
+    val OPTIONS: List<ContentRegionOption> = listOf(
+        ContentRegionOption("US", "United States (Global)"),
+        ContentRegionOption("IN", "India"),
+        ContentRegionOption("GB", "United Kingdom"),
+        ContentRegionOption("CA", "Canada"),
+        ContentRegionOption("AU", "Australia"),
+        ContentRegionOption("JP", "Japan"),
+        ContentRegionOption("KR", "South Korea"),
+        ContentRegionOption("DE", "Germany"),
+        ContentRegionOption("FR", "France"),
+        ContentRegionOption("BR", "Brazil"),
+        ContentRegionOption("ID", "Indonesia"),
+        ContentRegionOption("AE", "UAE"),
+        ContentRegionOption("SG", "Singapore"),
+        ContentRegionOption("RU", "Russia"),
+        ContentRegionOption("MX", "Mexico")
+    )
+
+    fun labelForCode(code: String): String {
+        val norm = code.trim().uppercase()
+        return OPTIONS.firstOrNull { it.code == norm }?.label ?: norm.ifBlank { "United States (Global)" }
+    }
+}
+
 data class FeedPage(
     val videos: List<VideoItem>,
     val shorts: List<ShortItem> = emptyList(),

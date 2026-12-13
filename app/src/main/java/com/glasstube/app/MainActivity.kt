@@ -504,16 +504,19 @@ private fun GlassTubeRoot(
             SearchScreen(
                 state = searchState,
                 searchHistory = searchHistory,
+                currentRegionCode = appSettings.contentRegionCode,
                 onQueryChange = viewModel::updateSearchQuery,
                 onSubmit = viewModel::submitSearch,
                 onClearQuery = viewModel::clearActiveSearchResults,
                 onDeleteHistory = viewModel::deleteSearchHistory,
+                onSelectTypeFilter = viewModel::setSearchTypeFilter,
+                onSelectDurationFilter = viewModel::setSearchDurationFilter,
+                onSelectSortFilter = viewModel::setSearchSortFilter,
+                onSelectRegion = viewModel::setContentRegion,
+                onResetFilters = viewModel::resetSearchFilters,
                 onVideoClick = viewModel::playVideo,
                 onShortClick = viewModel::openShortFromFeed,
-                onChannelClick = { url ->
-                    viewModel.closeSearch()
-                    viewModel.openChannel(url)
-                },
+                onChannelClick = viewModel::openChannel,
                 onLoadMore = viewModel::loadMoreSearch,
                 onClose = viewModel::closeSearch,
                 onSaveToPlaylist = viewModel::openSaveToPlaylist
@@ -584,6 +587,7 @@ private fun GlassTubeRoot(
                 onSelectDefaultQuality = viewModel::setDefaultQuality,
                 onSelectPreferredVideoAudio = viewModel::setPreferredVideoAudio,
                 onSelectPreferredShortsAudio = viewModel::setPreferredShortsAudio,
+                onSelectContentRegion = viewModel::setContentRegion,
                 onSelectSkipSeconds = viewModel::setSkipSeconds,
                 onToggleAutoPip = viewModel::setAutoPip,
                 onToggleStartAudioOnly = viewModel::setStartAudioOnly,

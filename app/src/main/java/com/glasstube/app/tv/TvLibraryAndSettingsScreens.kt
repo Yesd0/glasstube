@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.glasstube.app.data.account.YouTubeChannelOption
 import com.glasstube.app.data.extractor.AudioTrackPreferences
+import com.glasstube.app.data.extractor.ContentRegions
 import com.glasstube.app.data.extractor.VideoItem
 import com.glasstube.app.data.local.AppSettingsState
 import com.glasstube.app.data.local.DownloadEntity
@@ -358,6 +359,7 @@ fun TvSettingsScreen(
     onSelectDefaultQuality: (String) -> Unit,
     onSelectPreferredVideoAudio: (String) -> Unit,
     onSelectPreferredShortsAudio: (String) -> Unit,
+    onSelectContentRegion: (String) -> Unit = {},
     onSelectSkipSeconds: (Int) -> Unit,
     onToggleStartAudioOnly: (Boolean) -> Unit,
     onToggleAmbientMode: (Boolean) -> Unit,
@@ -440,6 +442,22 @@ fun TvSettingsScreen(
                                     label = lang.label,
                                     selected = state.preferredShortsAudioCode == lang.code,
                                     onClick = { onSelectPreferredShortsAudio(lang.code) }
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
+                        Text(
+                            text = "Content Region: ${ContentRegions.labelForCode(state.contentRegionCode)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MonochromeColors.PureLight
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(ContentRegions.OPTIONS, key = { "tv_reg_${it.code}" }) { region ->
+                                TvPillButton(
+                                    label = "${region.label} (${region.code})",
+                                    selected = state.contentRegionCode == region.code,
+                                    onClick = { onSelectContentRegion(region.code) }
                                 )
                             }
                         }

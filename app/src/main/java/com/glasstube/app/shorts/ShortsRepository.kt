@@ -78,6 +78,12 @@ class ShortsRepository(
     private val seenPrefs = appContext.getSharedPreferences(PREFS_SEEN_SHORTS, Context.MODE_PRIVATE)
     private val client = HttpClientProvider.sharedClient
     private val streamCache = ConcurrentHashMap<String, ShortStreamSource>()
+    @Volatile
+    private var regionCode: String = "US"
+
+    fun setContentRegion(code: String) {
+        regionCode = code.trim().uppercase().ifBlank { "US" }
+    }
     private val seenIdsLock = Any()
     private val seenShortIds = LinkedHashSet<String>().apply {
         seenPrefs.getString(KEY_SEEN_IDS, "").orEmpty()
@@ -563,7 +569,7 @@ class ShortsRepository(
                         .put("osName", "iPhone")
                         .put("osVersion", "17.5.1.21F90")
                         .put("hl", "en")
-                        .put("gl", "US")
+                        .put("gl", regionCode)
                 )
             )
         }
@@ -591,7 +597,7 @@ class ShortsRepository(
                         .put("clientVersion", "1.60.19")
                         .put("androidSdkVersion", 32)
                         .put("hl", "en")
-                        .put("gl", "US")
+                        .put("gl", regionCode)
                 )
             )
         }
