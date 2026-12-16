@@ -244,13 +244,13 @@ class RecommendationEngine(context: Context) {
         repository.ensureInitialized()
 
         val now = System.currentTimeMillis()
-        val coreTopics = buildList {
+        val coreTopics = buildList<String> {
             // Blend learned top topics + latest search terms cleanly without duplicates
             val topFromGraph = topPersonalizedTopicQueries(5)
             val recentSearches = searchHistory.take(4).map { it.query.trim() }.filter { it.length >= 3 }
             (recentSearches.take(2) + topFromGraph).forEach { q ->
                 val norm = q.lowercase()
-                if (none { it.equals(norm, ignoreCase = true) }) add(q)
+                if (this.none { it.equals(norm, ignoreCase = true) }) add(q)
             }
         }.take(5)
 
