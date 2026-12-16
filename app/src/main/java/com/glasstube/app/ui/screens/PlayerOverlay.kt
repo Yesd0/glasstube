@@ -9,6 +9,10 @@ import android.view.TextureView
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -41,6 +45,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -76,6 +81,7 @@ import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.CircularProgressIndicator
@@ -88,11 +94,14 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -126,6 +135,8 @@ import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import com.glasstube.app.R
 import com.glasstube.app.data.account.LiveChatMessage
+import com.glasstube.app.data.account.LiveChatMessageKind
+import com.glasstube.app.data.account.LiveChatMode
 import com.glasstube.app.data.extractor.AudioStreamOption
 import com.glasstube.app.data.extractor.VideoCommentItem
 import com.glasstube.app.data.extractor.VideoDetails
@@ -143,6 +154,7 @@ import com.glasstube.app.ui.theme.liquidGlassOverlay
 import com.glasstube.app.util.Formatters
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -255,17 +267,33 @@ fun MiniPlayerCapsule(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                val subtitle = buildString {
-                    append(state.displayChannel)
-                    if (state.isAudioOnly) append(" • Audio Only")
-                    if (state.isOffline) append(" • Offline")
+                val subtitle = when {
+                    !state.guardianStatus.isNullOrBlank() -> state.guardianStatus
+                    else -> buildString {
+                        append(state.displayChannel)
+                        if (state.isAudioOnly) append(" • Audio Only")
+                        if (state.isOffline) append(" • Offline")
+                    }
                 }
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (state.isPlaying && !state.isBuffering && !state.isLoadingStream) {
+                        MiniPlayingBars()
+                    }
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (!state.guardianStatus.isNullOrBlank()) {
+                            MonochromeColors.PureLight
+                        } else {
+                            MonochromeColors.Silver
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
 
             if (state.isBuffering || state.isLoadingStream) {
@@ -339,7 +367,7 @@ fun ExpandedPlayerScreen(
     onSaveToPlaylist: ((VideoDetails) -> Unit)? = null,
     onToggleLike: (String) -> Unit = {},
     onToggleLiveChat: (Boolean) -> Unit = {},
-    onSendLiveChatMessage: (String) -> Unit = {},
+    onSwitchLiveChatMode: (LiveChatMode) -> Unit = {},
     onToggleComments: (Boolean) -> Unit = {},
     onPostComment: (String) -> Unit = {},
     onRequireSignIn: () -> Unit = {},
@@ -877,7 +905,7 @@ fun ExpandedPlayerScreen(
                             },
                             onToggleLike = onToggleLike,
                             onToggleLiveChat = onToggleLiveChat,
-                            onSendLiveChatMessage = onSendLiveChatMessage,
+                            onSwitchLiveChatMode = onSwitchLiveChatMode,
                             onToggleComments = onToggleComments,
                             onPostComment = onPostComment,
                             onRequireSignIn = onRequireSignIn,
@@ -1213,7 +1241,7 @@ private fun VideoDetailsBody(
     onSaveCurrentToPlaylist: (() -> Unit)?,
     onToggleLike: (String) -> Unit,
     onToggleLiveChat: (Boolean) -> Unit,
-    onSendLiveChatMessage: (String) -> Unit,
+    onSwitchLiveChatMode: (LiveChatMode) -> Unit,
     onToggleComments: (Boolean) -> Unit,
     onPostComment: (String) -> Unit,
     onRequireSignIn: () -> Unit,
@@ -1229,6 +1257,37 @@ private fun VideoDetailsBody(
         contentPadding = PaddingValues(vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (!state.guardianStatus.isNullOrBlank()) {
+            item(key = "guardian_status_banner") {
+                Row(
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MonochromeColors.GlassFillLow)
+                        .border(0.8.dp, MonochromeColors.SpecularBright, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CircularProgressIndicator(
+                        color = MonochromeColors.PureLight,
+                        modifier = Modifier.size(13.dp),
+                        strokeWidth = 1.6.dp
+                    )
+                    Text(
+                        text = state.guardianStatus,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            color = MonochromeColors.PureLight,
+                            fontWeight = FontWeight.Medium
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
         item(key = "title_block") {
             Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                 Text(
@@ -1405,10 +1464,8 @@ private fun VideoDetailsBody(
                 item(key = "live_chat_card") {
                     LiveChatPanel(
                         state = liveChatState,
-                        isYouTubeConnected = isYouTubeConnected,
                         onCollapse = { onToggleLiveChat(false) },
-                        onSend = onSendLiveChatMessage,
-                        onRequireSignIn = onRequireSignIn
+                        onSwitchMode = onSwitchLiveChatMode
                     )
                 }
             }
@@ -1987,24 +2044,98 @@ private fun DownloadOptionsDialog(
 }
 
 @Composable
+private fun MiniPlayingBars() {
+    val transition = rememberInfiniteTransition(label = "miniEq")
+    val bar1 by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(tween(420), RepeatMode.Reverse),
+        label = "eq1"
+    )
+    val bar2 by transition.animateFloat(
+        initialValue = 1.0f,
+        targetValue = 0.30f,
+        animationSpec = infiniteRepeatable(tween(520), RepeatMode.Reverse),
+        label = "eq2"
+    )
+    val bar3 by transition.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 0.92f,
+        animationSpec = infiniteRepeatable(tween(380), RepeatMode.Reverse),
+        label = "eq3"
+    )
+    Row(
+        modifier = Modifier.height(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(1.5.dp),
+        verticalAlignment = Alignment.Bottom
+    ) {
+        listOf(bar1, bar2, bar3).forEach { frac ->
+            Box(
+                modifier = Modifier
+                    .width(2.dp)
+                    .fillMaxHeight(frac)
+                    .clip(RoundedCornerShape(1.dp))
+                    .background(MonochromeColors.PureLight)
+            )
+        }
+    }
+}
+
+@Composable
 private fun LiveChatPanel(
     state: LiveChatUiState,
-    isYouTubeConnected: Boolean,
     onCollapse: () -> Unit,
-    onSend: (String) -> Unit,
-    onRequireSignIn: () -> Unit
+    onSwitchMode: (LiveChatMode) -> Unit
 ) {
-    var draft by remember { mutableStateOf("") }
-    val chatScrollState = rememberScrollState()
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var lastSeenCount by remember(state.videoUrl, state.selectedMode) { mutableIntStateOf(0) }
+    var unreadCount by remember(state.videoUrl, state.selectedMode) { mutableIntStateOf(0) }
 
-    LaunchedEffect(state.messages.size) {
-        if (state.messages.isNotEmpty()) {
-            chatScrollState.animateScrollTo(chatScrollState.maxValue)
+    val isAtBottom by remember {
+        derivedStateOf {
+            val total = listState.layoutInfo.totalItemsCount
+            if (total == 0) true
+            else {
+                val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                lastVisible >= total - 2
+            }
         }
     }
 
+    LaunchedEffect(isAtBottom) {
+        if (isAtBottom && unreadCount > 0) {
+            unreadCount = 0
+        }
+    }
+
+    LaunchedEffect(state.messages.size) {
+        val size = state.messages.size
+        if (size == 0) {
+            lastSeenCount = 0
+            unreadCount = 0
+            return@LaunchedEffect
+        }
+        val delta = (size - lastSeenCount).coerceAtLeast(0)
+        if (lastSeenCount == 0 || isAtBottom) {
+            listState.scrollToItem(size - 1)
+            unreadCount = 0
+        } else if (delta > 0) {
+            unreadCount += delta
+        }
+        lastSeenCount = size
+    }
+
+    val pulseTransition = rememberInfiniteTransition(label = "liveDot")
+    val liveDotAlpha by pulseTransition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(tween(750), RepeatMode.Reverse),
+        label = "liveDotAlpha"
+    )
+
     Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-        FrostedGlassCard(shape = RoundedCornerShape(20.dp)) {
+        FrostedGlassCard(shape = RoundedCornerShape(22.dp)) {
             Column(
                 modifier = Modifier.padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -2018,30 +2149,70 @@ private fun LiveChatPanel(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ChatBubbleOutline,
-                            contentDescription = null,
-                            tint = MonochromeColors.PureLight,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        if (!state.isReplay) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(MonochromeColors.PureLight.copy(alpha = liveDotAlpha))
+                            )
+                        }
                         Text(
                             text = if (state.isReplay) "Chat Replay" else "Live Chat",
-                            style = MaterialTheme.typography.titleMedium
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                         )
+                        if (state.messages.isNotEmpty()) {
+                            Text(
+                                text = "${state.messages.size}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MonochromeColors.Silver,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(MonochromeColors.GlassFillLow)
+                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
                     }
-                    IconButton(onClick = onCollapse, modifier = Modifier.size(30.dp)) {
-                        Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowUp,
-                            contentDescription = "Collapse chat",
-                            tint = MonochromeColors.Silver
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Read-only",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MonochromeColors.Ash
                         )
+                        IconButton(onClick = onCollapse, modifier = Modifier.size(30.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowUp,
+                                contentDescription = "Collapse chat",
+                                tint = MonochromeColors.Silver
+                            )
+                        }
                     }
                 }
+
+                if (!state.isReplay) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        LiveChatMode.entries.forEach { mode ->
+                            MonochromeGlassPill(
+                                label = mode.label,
+                                selected = state.selectedMode == mode,
+                                onClick = { onSwitchMode(mode) }
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(thickness = 0.6.dp, color = MonochromeColors.SpecularDim)
 
                 when {
                     state.isLoading && state.messages.isEmpty() -> {
                         Row(
-                            modifier = Modifier.padding(vertical = 8.dp),
+                            modifier = Modifier.padding(vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
@@ -2058,20 +2229,66 @@ private fun LiveChatPanel(
                         Text(
                             text = state.statusMessage ?: "Waiting for live chat messages...",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MonochromeColors.Silver
+                            color = MonochromeColors.Silver,
+                            modifier = Modifier.padding(vertical = 10.dp)
                         )
                     }
 
                     else -> {
-                        Column(
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 260.dp)
-                                .verticalScroll(chatScrollState),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                .heightIn(min = 120.dp, max = 300.dp)
                         ) {
-                            state.messages.forEach { msg ->
-                                LiveChatMessageRow(msg)
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(7.dp),
+                                contentPadding = PaddingValues(bottom = 8.dp)
+                            ) {
+                                items(state.messages, key = { it.id }) { msg ->
+                                    LiveChatMessageRow(msg)
+                                }
+                            }
+
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = unreadCount > 0 && !isAtBottom,
+                                enter = fadeIn(),
+                                exit = fadeOut(),
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(MonochromeColors.PureLight)
+                                        .clickable {
+                                            scope.launch {
+                                                if (state.messages.isNotEmpty()) {
+                                                    listState.animateScrollToItem(state.messages.lastIndex)
+                                                }
+                                                unreadCount = 0
+                                            }
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                                        contentDescription = null,
+                                        tint = Color.Black,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = if (unreadCount == 1) "1 new message" else "$unreadCount new messages",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = Color.Black,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    )
+                                }
                             }
                         }
                     }
@@ -2084,30 +2301,6 @@ private fun LiveChatPanel(
                         color = MonochromeColors.Silver
                     )
                 }
-
-                if (!state.isReplay) {
-                    if (isYouTubeConnected) {
-                        ComposerInputRow(
-                            value = draft,
-                            placeholder = "Chat live on YouTube...",
-                            isBusy = state.isSending,
-                            onValueChange = { draft = it },
-                            onSend = {
-                                val text = draft.trim()
-                                if (text.isNotEmpty()) {
-                                    draft = ""
-                                    onSend(text)
-                                }
-                            }
-                        )
-                    } else {
-                        MonochromeGlassPill(
-                            label = "Sign in with YouTube to chat",
-                            icon = Icons.Rounded.Login,
-                            onClick = onRequireSignIn
-                        )
-                    }
-                }
             }
         }
     }
@@ -2115,8 +2308,46 @@ private fun LiveChatPanel(
 
 @Composable
 private fun LiveChatMessageRow(msg: LiveChatMessage) {
+    if (msg.messageKind == LiveChatMessageKind.SYSTEM) {
+        Text(
+            text = msg.messageText,
+            style = MaterialTheme.typography.labelSmall,
+            color = MonochromeColors.Ash,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(MonochromeColors.GlassFillLow.copy(alpha = 0.45f))
+                .padding(horizontal = 10.dp, vertical = 6.dp)
+        )
+        return
+    }
+
+    val isHighlighted = msg.messageKind != LiveChatMessageKind.CHAT
+    val rowBg = when (msg.messageKind) {
+        LiveChatMessageKind.SUPER_CHAT, LiveChatMessageKind.SUPER_STICKER -> Color(0x28FFFFFF)
+        LiveChatMessageKind.MEMBERSHIP, LiveChatMessageKind.GIFT -> Color(0x18FFFFFF)
+        else -> Color.Transparent
+    }
+    val rowBorder = when (msg.messageKind) {
+        LiveChatMessageKind.SUPER_CHAT, LiveChatMessageKind.SUPER_STICKER -> MonochromeColors.SpecularBright
+        LiveChatMessageKind.MEMBERSHIP, LiveChatMessageKind.GIFT -> MonochromeColors.SpecularMid
+        else -> Color.Transparent
+    }
+
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (isHighlighted) {
+                    Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(rowBg)
+                        .border(0.9.dp, rowBorder, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                } else {
+                    Modifier.padding(horizontal = 2.dp, vertical = 2.dp)
+                }
+            ),
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -2143,20 +2374,42 @@ private fun LiveChatMessageRow(msg: LiveChatMessage) {
                 )
             }
         }
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Text(
                     text = msg.authorName,
                     style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = if (msg.isAuthorOwner || msg.isAuthorModerator) FontWeight.Bold else FontWeight.SemiBold,
-                        color = if (msg.isAuthorOwner) MonochromeColors.PureLight else MonochromeColors.Silver
+                        fontWeight = if (msg.isAuthorOwner || msg.isAuthorModerator || isHighlighted) {
+                            FontWeight.Bold
+                        } else {
+                            FontWeight.SemiBold
+                        },
+                        color = if (msg.isAuthorOwner || isHighlighted) MonochromeColors.PureLight else MonochromeColors.Silver
                     ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (msg.isAuthorOwner) {
+                    ChatBadgePill("OWNER", inverted = true)
+                } else if (msg.isAuthorModerator) {
+                    ChatBadgePill("MOD")
+                } else if (msg.isAuthorMember) {
+                    ChatBadgePill("MEMBER")
+                }
+                if (msg.isAuthorVerified) {
+                    Icon(
+                        imageVector = Icons.Rounded.Verified,
+                        contentDescription = "Verified",
+                        tint = MonochromeColors.PureLight,
+                        modifier = Modifier.size(12.dp)
+                    )
+                }
+                if (msg.amountText.isNotBlank()) {
+                    ChatBadgePill(msg.amountText, inverted = msg.messageKind == LiveChatMessageKind.SUPER_CHAT)
+                }
                 if (msg.timestampText.isNotBlank()) {
                     Text(
                         text = msg.timestampText,
@@ -2167,10 +2420,28 @@ private fun LiveChatMessageRow(msg: LiveChatMessage) {
             }
             Text(
                 text = msg.messageText,
-                style = MaterialTheme.typography.bodySmall.copy(color = MonochromeColors.PureLight)
+                style = MaterialTheme.typography.bodySmall.copy(
+                    color = MonochromeColors.PureLight,
+                    fontWeight = if (isHighlighted) FontWeight.Medium else FontWeight.Normal
+                )
             )
         }
     }
+}
+
+@Composable
+private fun ChatBadgePill(label: String, inverted: Boolean = false) {
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelSmall.copy(
+            color = if (inverted) Color.Black else MonochromeColors.PureLight,
+            fontWeight = FontWeight.Bold
+        ),
+        modifier = Modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(if (inverted) MonochromeColors.PureLight else Color(0x33FFFFFF))
+            .padding(horizontal = 4.dp, vertical = 1.dp)
+    )
 }
 
 @Composable

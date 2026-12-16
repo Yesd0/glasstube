@@ -62,6 +62,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.glasstube.app.data.extractor.ContentRegions
@@ -100,6 +101,7 @@ fun SearchScreen(
     onLoadMore: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    extraBottomPadding: Dp = 0.dp,
     onSaveToPlaylist: ((com.glasstube.app.data.extractor.VideoItem) -> Unit)? = null
 ) {
     val focusRequester = remember { FocusRequester() }
@@ -278,7 +280,7 @@ fun SearchScreen(
             if (showSuggestionsMode) {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 24.dp)
+                    contentPadding = PaddingValues(bottom = 24.dp + extraBottomPadding)
                 ) {
                     if (state.suggestions.isNotEmpty()) {
                         items(state.suggestions, key = { "sug_$it" }) { suggestion ->
@@ -359,7 +361,7 @@ fun SearchScreen(
                 LazyColumn(
                     state = resultsListState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 24.dp)
+                    contentPadding = PaddingValues(bottom = 24.dp + extraBottomPadding)
                 ) {
                     if (state.channels.isNotEmpty()) {
                         items(state.channels, key = { "search_channel_${it.url}" }) { channel ->

@@ -53,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.glasstube.app.data.extractor.VideoItem
@@ -91,7 +92,8 @@ fun ChannelSheet(
     onShortClick: (ShortItem) -> Unit = {},
     onSaveToPlaylist: (VideoItem) -> Unit,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    extraBottomPadding: Dp = 0.dp
 ) {
     var activeTab by rememberSaveable(state.details?.url) {
         mutableStateOf(ChannelFilterTab.RECOMMENDED)
@@ -183,7 +185,7 @@ fun ChannelSheet(
 
                     LazyColumn(
                         state = listState,
-                        contentPadding = PaddingValues(bottom = 24.dp)
+                        contentPadding = PaddingValues(bottom = 24.dp + extraBottomPadding)
                     ) {
                         item(key = "channel_banner") {
                             Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {

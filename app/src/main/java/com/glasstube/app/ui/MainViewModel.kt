@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.glasstube.app.GlassTubeApplication
 import com.glasstube.app.data.account.AccountSession
 import com.glasstube.app.data.account.LiveChatMessage
+import com.glasstube.app.data.account.LiveChatMode
 import com.glasstube.app.data.account.WebActionResult
 import com.glasstube.app.data.account.YouTubeAccountInfo
 import com.glasstube.app.data.account.YouTubeChannelOption
@@ -131,12 +132,13 @@ data class LiveChatUiState(
     val videoUrl: String = "",
     val isAvailable: Boolean = false,
     val isLoading: Boolean = false,
-    val isSending: Boolean = false,
     val isExpanded: Boolean = false,
     val isReplay: Boolean = false,
+    val selectedMode: LiveChatMode = LiveChatMode.TOP_CHAT,
     val messages: List<LiveChatMessage> = emptyList(),
     val nextContinuation: String? = null,
-    val sendParams: String? = null,
+    val topChatContinuation: String? = null,
+    val liveChatContinuation: String? = null,
     val statusMessage: String? = null
 )
 
@@ -172,6 +174,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as GlassTubeApplication
     private val repository = app.youtubeRepository
+    private val recommendationEngine = app.recommendationEngine
     val shortsRepository = app.shortsRepository
     private val accountRepository = app.accountRepository
     private val youtubeWebRepository = app.youtubeWebRepository
@@ -385,7 +388,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val preferredChannels = (subs.map { it.channelUrl } + history.take(10).map { it.channelUrl })
                     .filter { it.isNotBlank() }
                     .distinct()
-                val preferredTopics = (searches.take(8).map { it.query } + history.take(6).map { it.channelName })
+                val preferredTopics = (
+                    recommendationEngine.topPersonalizedTopicQueries(4) +
+                        searches.take(6).map { it.query } +
+                        history.take(4).map { it.channelName }
+                    )
                     .filter { it.isNotBlank() }
                     .distinct()
                 val excludeIds = if (reset) {
@@ -564,6 +571,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 database.playlistDao().removeItem(playlistId, video.url)
             } else {
                 database.playlistDao().upsertItem(video.toPlaylistItem(playlistId))
+                recommendationEngine.recordPositiveFeedback(
+                    title = video.title,
+                    channelUrl = video.channelUrl,
+                    channelName = video.channelName,
+                    strength = 3.2
+                )
             }
             database.playlistDao().touchPlaylist(playlistId)
         }
@@ -728,7 +741,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             runCatching {
-                repository.fetchRecommendedHomeFeed(history, searches, subs)
+                val savedItems = database.playlistDao().observeAllPlaylistItems().firstOrNull().orEmpty()
+                recommendationEngine.generateHomeRecommendations(
+                    repository = repository,
+                    watchHistory = history,
+                    searchHistory = searches,
+                    subscriptions = subs,
+                    playlistItems = savedItems,
+                    targetCount = 36
+                )
             }.onSuccess { videos ->
                 _homeState.value = HomeUiState(
                     activeFilterKey = "for_you",
@@ -1171,6 +1192,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             database.searchHistoryDao().upsert(SearchHistoryEntity(query = trimmed))
+            recommendationEngine.recordSearchQuery(trimmed)
             _searchState.update {
                 it.copy(
                     isOpen = true,
@@ -1433,6 +1455,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val wasLiked = videoUrl in _likedVideoUrls.value
         val nextLiked = !wasLiked
         _likedVideoUrls.update { set -> if (nextLiked) set + videoUrl else set - videoUrl }
+        if (nextLiked) {
+            playerManager.uiState.value.activeVideo
+                ?.takeIf { it.url == videoUrl }
+                ?.let { details ->
+                    recommendationEngine.recordPositiveFeedback(
+                        title = details.title,
+                        channelUrl = details.channelUrl,
+                        channelName = details.channelName,
+                        strength = 3.8
+                    )
+                }
+        }
         viewModelScope.launch {
             val res = youtubeWebRepository.setLikeStatus(videoUrl, nextLiked)
             if (res is WebActionResult.Error) {
@@ -1442,7 +1476,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // --- Live Chat & Comments ---
+    // --- Read-Only Live Chat & Comments ---
     fun setLiveChatExpanded(expanded: Boolean) {
         val url = _liveChatState.value.videoUrl
         _liveChatState.update { it.copy(isExpanded = expanded, statusMessage = null) }
@@ -1451,11 +1485,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun startLiveChatPolling(videoUrl: String) {
+    fun switchLiveChatMode(mode: LiveChatMode) {
+        val state = _liveChatState.value
+        if (state.videoUrl.isBlank() || state.selectedMode == mode) return
+        val modeContinuation = when (mode) {
+            LiveChatMode.TOP_CHAT -> state.topChatContinuation
+            LiveChatMode.LIVE_CHAT -> state.liveChatContinuation
+        }
+        _liveChatState.update {
+            it.copy(
+                selectedMode = mode,
+                messages = emptyList(),
+                isLoading = true,
+                statusMessage = null
+            )
+        }
+        startLiveChatPolling(state.videoUrl, initialContinuation = modeContinuation)
+    }
+
+    private fun startLiveChatPolling(videoUrl: String, initialContinuation: String? = null) {
         liveChatPollJob?.cancel()
         liveChatPollJob = viewModelScope.launch {
             _liveChatState.update { it.copy(isLoading = true, statusMessage = null) }
-            var continuation: String? = null
+            var continuation: String? = initialContinuation
             var isReplay = false
             while (isActive && _liveChatState.value.videoUrl == videoUrl) {
                 val pageResult = youtubeWebRepository.fetchLiveChatPage(
@@ -1483,58 +1535,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         isAvailable = true,
                         isLoading = false,
                         isReplay = page.isReplay,
-                        messages = (current.messages + fresh).takeLast(120),
+                        messages = (current.messages + fresh).takeLast(250),
                         nextContinuation = page.continuation,
-                        sendParams = page.sendParams ?: current.sendParams
+                        topChatContinuation = page.topChatContinuation ?: current.topChatContinuation,
+                        liveChatContinuation = page.liveChatContinuation ?: current.liveChatContinuation
                     )
                 }
                 if (continuation.isNullOrBlank()) break
                 delay(page.timeoutMs)
-            }
-        }
-    }
-
-    fun sendLiveChatMessage(text: String) {
-        val trimmed = text.trim()
-        if (trimmed.isBlank()) return
-        if (!youtubeWebRepository.hasValidAuthCookies()) {
-            openYouTubeSignIn()
-            return
-        }
-        val state = _liveChatState.value
-        val videoUrl = state.videoUrl.ifBlank { return }
-        viewModelScope.launch {
-            _liveChatState.update { it.copy(isSending = true, statusMessage = null) }
-            val result = youtubeWebRepository.sendLiveChatMessage(
-                videoUrl = videoUrl,
-                messageText = trimmed,
-                sendParamsHint = state.sendParams
-            )
-            when (result) {
-                is WebActionResult.Success -> {
-                    val yt = youtubeWebRepository.getCurrentAccount()
-                    val localSession = accountRepository.getCurrentSession()
-                    val localMsg = LiveChatMessage(
-                        id = "local_${System.currentTimeMillis()}",
-                        authorName = yt.displayName.ifBlank { localSession.displayName },
-                        authorAvatarUrl = yt.avatarUrl.ifBlank { localSession.avatarUrl },
-                        messageText = trimmed,
-                        timestampText = "Now"
-                    )
-                    _liveChatState.update {
-                        it.copy(
-                            isSending = false,
-                            messages = (it.messages + localMsg).takeLast(120),
-                            statusMessage = null
-                        )
-                    }
-                }
-                is WebActionResult.Error -> {
-                    _liveChatState.update {
-                        it.copy(isSending = false, statusMessage = result.message)
-                    }
-                    if (result.needsAuth) openYouTubeSignIn()
-                }
             }
         }
     }

@@ -52,6 +52,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.glasstube.app.data.extractor.AudioTrackPreferences
@@ -82,7 +83,8 @@ fun SettingsScreen(
     onClearHistory: () -> Unit,
     onClearSearchHistory: () -> Unit,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    extraBottomPadding: Dp = 0.dp
 ) {
     val qualityChoices = listOf("Auto", "2160p", "1080p", "720p", "480p")
     val skipChoices = listOf(5, 10, 15, 30)
@@ -473,6 +475,10 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
+            }
+
+            if (extraBottomPadding > 0.dp) {
+                Spacer(modifier = Modifier.height(extraBottomPadding))
             }
         }
     }

@@ -19,6 +19,7 @@ import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -37,6 +38,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -451,28 +453,13 @@ private fun GlassTubeRoot(
             }
         }
 
-        // Floating Liquid Glass Mini-Player + Bottom Nav Pill
-        Column(
+        // Floating Liquid Glass Bottom Nav Pill (root tabs only)
+        Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
-            AnimatedVisibility(
-                visible = playerState.hasActiveSession && !playerState.isExpanded,
-                enter = slideInVertically { it } + fadeIn(),
-                exit = slideOutVertically { it } + fadeOut()
-            ) {
-                MiniPlayerCapsule(
-                    state = playerState,
-                    hazeState = hazeState,
-                    onExpand = { viewModel.playerManager.setExpanded(true) },
-                    onTogglePlayPause = viewModel.playerManager::togglePlayPause,
-                    onClose = viewModel.playerManager::stopAndClose
-                )
-            }
-
             LiquidGlassBottomBar(
                 selectedTab = selectedTab,
                 hazeState = hazeState,
@@ -494,6 +481,18 @@ private fun GlassTubeRoot(
                 }
             )
         }
+
+        val miniPlayerExtraBottom = if (playerState.hasActiveSession && !playerState.isExpanded) 84.dp else 0.dp
+        val isOverlayAboveBottomBar = searchState.isOpen ||
+            accountState.isOpen ||
+            activePlaylist != null ||
+            isSettingsOpen ||
+            channelState.isOpen
+        val miniPlayerBottomOffset by animateDpAsState(
+            targetValue = if (isOverlayAboveBottomBar) 12.dp else 90.dp,
+            animationSpec = tween(durationMillis = 220),
+            label = "miniPlayerBottomOffset"
+        )
 
         // Search Page Overlay
         AnimatedVisibility(
@@ -519,6 +518,7 @@ private fun GlassTubeRoot(
                 onChannelClick = viewModel::openChannel,
                 onLoadMore = viewModel::loadMoreSearch,
                 onClose = viewModel::closeSearch,
+                extraBottomPadding = miniPlayerExtraBottom,
                 onSaveToPlaylist = viewModel::openSaveToPlaylist
             )
         }
@@ -545,7 +545,8 @@ private fun GlassTubeRoot(
                     viewModel.closeAccountSheet()
                     viewModel.openSettings()
                 },
-                onClose = viewModel::closeAccountSheet
+                onClose = viewModel::closeAccountSheet,
+                extraBottomPadding = miniPlayerExtraBottom
             )
         }
 
@@ -567,7 +568,8 @@ private fun GlassTubeRoot(
                     },
                     onRemoveItem = viewModel::removeVideoFromPlaylist,
                     onDeletePlaylist = viewModel::deletePlaylist,
-                    onClose = viewModel::closePlaylist
+                    onClose = viewModel::closePlaylist,
+                    extraBottomPadding = miniPlayerExtraBottom
                 )
             }
         }
@@ -594,7 +596,8 @@ private fun GlassTubeRoot(
                 onSetRefractionLevel = viewModel::setEdgeRefractionLevel,
                 onClearHistory = viewModel::clearHistory,
                 onClearSearchHistory = viewModel::clearSearchHistory,
-                onClose = viewModel::closeSettings
+                onClose = viewModel::closeSettings,
+                extraBottomPadding = miniPlayerExtraBottom
             )
         }
 
@@ -617,7 +620,28 @@ private fun GlassTubeRoot(
                 onVideoClick = viewModel::playVideo,
                 onShortClick = viewModel::openShortFromFeed,
                 onSaveToPlaylist = viewModel::openSaveToPlaylist,
-                onClose = viewModel::closeChannel
+                onClose = viewModel::closeChannel,
+                extraBottomPadding = miniPlayerExtraBottom
+            )
+        }
+
+        // Global Floating Liquid Glass Mini-Player — visible across Home, Search, Profile, Account, Channel, Playlists & Settings
+        AnimatedVisibility(
+            visible = playerState.hasActiveSession && !playerState.isExpanded && !accountState.isYouTubeSignInOpen,
+            enter = slideInVertically { it } + fadeIn(),
+            exit = slideOutVertically { it } + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(start = 16.dp, end = 16.dp, bottom = miniPlayerBottomOffset)
+        ) {
+            MiniPlayerCapsule(
+                state = playerState,
+                hazeState = hazeState,
+                onExpand = { viewModel.playerManager.setExpanded(true) },
+                onTogglePlayPause = viewModel.playerManager::togglePlayPause,
+                onClose = viewModel.playerManager::stopAndClose
             )
         }
 
@@ -658,7 +682,7 @@ private fun GlassTubeRoot(
                 onSaveToPlaylist = viewModel::openSaveDetailsToPlaylist,
                 onToggleLike = viewModel::toggleLikeVideo,
                 onToggleLiveChat = viewModel::setLiveChatExpanded,
-                onSendLiveChatMessage = viewModel::sendLiveChatMessage,
+                onSwitchLiveChatMode = viewModel::switchLiveChatMode,
                 onToggleComments = viewModel::setCommentsExpanded,
                 onPostComment = viewModel::postComment,
                 onRequireSignIn = viewModel::openYouTubeSignIn,

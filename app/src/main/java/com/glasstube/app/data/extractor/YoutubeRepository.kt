@@ -12,6 +12,10 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
 import org.schabi.newpipe.extractor.Image
 import org.schabi.newpipe.extractor.InfoItem
 import org.schabi.newpipe.extractor.NewPipe
@@ -322,49 +326,284 @@ class YoutubeRepository(
         }
     }
 
-    suspend fun fetchVideoDetails(videoUrl: String): VideoDetails = withContext(Dispatchers.IO) {
+    suspend fun fetchVideoDetails(
+        videoUrl: String,
+        forceBackupClient: String? = null
+    ): VideoDetails = withContext(Dispatchers.IO) {
         ensureInitialized()
         val normalizedUrl = normalizePlayableVideoUrl(videoUrl)
-        val info = runCatching {
-            StreamInfo.getInfo(ServiceList.YouTube, videoUrl)
-        }.recoverCatching {
-            StreamInfo.getInfo(ServiceList.YouTube, normalizedUrl)
-        }.getOrElse {
-            StreamInfo.getInfo(ServiceList.YouTube, normalizedUrl)
+        val videoId = ShortsRepository.extractVideoId(normalizedUrl)
+            ?: ShortsRepository.extractVideoId(videoUrl)
+
+        if (forceBackupClient != null && !videoId.isNullOrBlank()) {
+            val backup = fetchVideoDetailsViaInnertube(videoId, normalizedUrl, forceBackupClient)
+            if (backup != null) return@withContext backup
         }
-        val isLive = info.streamType == StreamType.LIVE_STREAM ||
-            info.streamType == StreamType.AUDIO_LIVE_STREAM
 
-        val audioOptions = buildAudioOptions(info.audioStreams.orEmpty())
-        val combinedVideoOptions = buildVideoOptions(
-            progressive = info.videoStreams.orEmpty(),
-            adaptive = info.videoOnlyStreams.orEmpty(),
-            preferVideoOnly = audioOptions.size > 1
-        )
-        val related = mapInfoItems(info.relatedItems.orEmpty()).videos
+        val newPipeDetails = runCatching {
+            val info = runCatching {
+                StreamInfo.getInfo(ServiceList.YouTube, videoUrl)
+            }.recoverCatching {
+                StreamInfo.getInfo(ServiceList.YouTube, normalizedUrl)
+            }.getOrThrow()
 
-        val resolvedChannelAvatar = bestImageUrl(info.uploaderAvatars)
-        ChannelAvatarCache.put(info.uploaderUrl.orEmpty(), resolvedChannelAvatar)
+            val isLive = info.streamType == StreamType.LIVE_STREAM ||
+                info.streamType == StreamType.AUDIO_LIVE_STREAM
 
-        VideoDetails(
-            url = info.url.ifBlank { videoUrl },
-            title = info.name.orEmpty(),
-            channelName = info.uploaderName.orEmpty(),
-            channelUrl = info.uploaderUrl.orEmpty(),
-            channelAvatarUrl = resolvedChannelAvatar,
-            subscriberCount = info.uploaderSubscriberCount,
-            viewCount = info.viewCount,
-            likeCount = info.likeCount,
-            uploadDate = info.textualUploadDate.orEmpty(),
-            description = info.description?.content.orEmpty(),
-            thumbnailUrl = bestImageUrl(info.thumbnails),
-            durationSeconds = info.duration,
-            isLive = isLive,
-            hlsUrl = info.hlsUrl?.takeIf { it.isNotBlank() },
-            dashMpdUrl = info.dashMpdUrl?.takeIf { it.isNotBlank() },
-            videoStreams = combinedVideoOptions,
-            audioStreams = audioOptions,
-            relatedVideos = related
+            val audioOptions = buildAudioOptions(info.audioStreams.orEmpty())
+            val combinedVideoOptions = buildVideoOptions(
+                progressive = info.videoStreams.orEmpty(),
+                adaptive = info.videoOnlyStreams.orEmpty(),
+                preferVideoOnly = audioOptions.size > 1
+            )
+            val related = mapInfoItems(info.relatedItems.orEmpty()).videos
+
+            val resolvedChannelAvatar = bestImageUrl(info.uploaderAvatars)
+            ChannelAvatarCache.put(info.uploaderUrl.orEmpty(), resolvedChannelAvatar)
+
+            VideoDetails(
+                url = info.url.ifBlank { normalizedUrl },
+                title = info.name.orEmpty(),
+                channelName = info.uploaderName.orEmpty(),
+                channelUrl = info.uploaderUrl.orEmpty(),
+                channelAvatarUrl = resolvedChannelAvatar,
+                subscriberCount = info.uploaderSubscriberCount,
+                viewCount = info.viewCount,
+                likeCount = info.likeCount,
+                uploadDate = info.textualUploadDate.orEmpty(),
+                description = info.description?.content.orEmpty(),
+                thumbnailUrl = bestImageUrl(info.thumbnails),
+                durationSeconds = info.duration,
+                isLive = isLive,
+                hlsUrl = info.hlsUrl?.takeIf { it.isNotBlank() },
+                dashMpdUrl = info.dashMpdUrl?.takeIf { it.isNotBlank() },
+                videoStreams = combinedVideoOptions,
+                audioStreams = audioOptions,
+                relatedVideos = related,
+                extractedClient = "NEWPIPE"
+            )
+        }.getOrNull()
+
+        val hasPlayable = newPipeDetails != null && (
+            newPipeDetails.videoStreams.isNotEmpty() ||
+                newPipeDetails.audioStreams.isNotEmpty() ||
+                !newPipeDetails.hlsUrl.isNullOrBlank() ||
+                !newPipeDetails.dashMpdUrl.isNullOrBlank()
+            )
+        if (hasPlayable) return@withContext newPipeDetails!!
+
+        // Multi-client self-healing fallback: ANDROID_VR → IOS
+        if (!videoId.isNullOrBlank()) {
+            val vrDetails = runCatching {
+                fetchVideoDetailsViaInnertube(videoId, normalizedUrl, "ANDROID_VR")
+            }.getOrNull()
+            if (vrDetails != null) {
+                return@withContext if (newPipeDetails != null) {
+                    vrDetails.copy(
+                        channelAvatarUrl = vrDetails.channelAvatarUrl.ifBlank { newPipeDetails.channelAvatarUrl },
+                        relatedVideos = newPipeDetails.relatedVideos.ifEmpty { vrDetails.relatedVideos },
+                        description = vrDetails.description.ifBlank { newPipeDetails.description },
+                        subscriberCount = maxOf(vrDetails.subscriberCount, newPipeDetails.subscriberCount),
+                        likeCount = maxOf(vrDetails.likeCount, newPipeDetails.likeCount)
+                    )
+                } else {
+                    vrDetails
+                }
+            }
+            val iosDetails = runCatching {
+                fetchVideoDetailsViaInnertube(videoId, normalizedUrl, "IOS")
+            }.getOrNull()
+            if (iosDetails != null) {
+                return@withContext if (newPipeDetails != null) {
+                    iosDetails.copy(
+                        channelAvatarUrl = iosDetails.channelAvatarUrl.ifBlank { newPipeDetails.channelAvatarUrl },
+                        relatedVideos = newPipeDetails.relatedVideos.ifEmpty { iosDetails.relatedVideos },
+                        description = iosDetails.description.ifBlank { newPipeDetails.description },
+                        subscriberCount = maxOf(iosDetails.subscriberCount, newPipeDetails.subscriberCount),
+                        likeCount = maxOf(iosDetails.likeCount, newPipeDetails.likeCount)
+                    )
+                } else {
+                    iosDetails
+                }
+            }
+        }
+
+        newPipeDetails ?: error("Unable to extract playable YouTube stream from all clients")
+    }
+
+    private fun fetchVideoDetailsViaInnertube(
+        videoId: String,
+        watchUrl: String,
+        clientName: String
+    ): VideoDetails? {
+        val isIos = clientName.equals("IOS", ignoreCase = true)
+        val ua = if (isIos) {
+            "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X)"
+        } else {
+            "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+        }
+        val clientObj = JSONObject()
+            .put("clientName", if (isIos) "IOS" else "ANDROID_VR")
+            .put("clientVersion", if (isIos) "19.29.1" else "1.60.19")
+            .put("hl", "en")
+            .put("gl", currentRegionCode)
+        if (isIos) {
+            clientObj.put("deviceMake", "Apple")
+                .put("deviceModel", "iPhone16,2")
+                .put("osName", "iPhone")
+                .put("osVersion", "17.5.1.21F90")
+        } else {
+            clientObj.put("androidSdkVersion", 32)
+        }
+        val body = JSONObject()
+            .put("videoId", videoId)
+            .put("contentCheckOk", true)
+            .put("racyCheckOk", true)
+            .put("context", JSONObject().put("client", clientObj))
+
+        val req = Request.Builder()
+            .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+            .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .header("User-Agent", ua)
+            .header("Content-Type", "application/json")
+            .header("X-YouTube-Client-Name", if (isIos) "5" else "28")
+            .header("X-YouTube-Client-Version", if (isIos) "19.29.1" else "1.60.19")
+            .build()
+
+        val json = HttpClientProvider.sharedClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return null
+            val text = resp.body?.string().orEmpty()
+            if (text.isBlank()) null else JSONObject(text)
+        } ?: return null
+
+        val streamingData = json.optJSONObject("streamingData") ?: return null
+        val videoRaw = mutableListOf<VideoStreamOption>()
+        val audioRaw = mutableListOf<AudioStreamOption>()
+
+        fun parseFmt(f: JSONObject, isVideoOnly: Boolean) {
+            val url = f.optString("url")
+            if (url.isBlank()) return
+            val itag = f.optInt("itag", 0)
+            val mime = f.optString("mimeType")
+            val codecs = Regex("""codecs="([^"]+)"""").find(mime)?.groupValues?.getOrNull(1).orEmpty()
+            val cleanMime = mime.substringBefore(';').trim()
+            val bitrate = f.optInt("bitrate", 0)
+            if (cleanMime.startsWith("video/")) {
+                if (codecs.contains("av01", ignoreCase = true) || mime.contains("av01", ignoreCase = true)) {
+                    return
+                }
+                val h = f.optInt("height", 0)
+                val fps = f.optInt("fps", 30)
+                val label = f.optString("qualityLabel").ifBlank { if (h > 0) "${h}p" else "Auto" }
+                val rawFormat = if (cleanMime.contains("webm")) "WebM" else "MP4"
+                videoRaw += VideoStreamOption(
+                    id = "${itag}_${isVideoOnly}_$label",
+                    qualityLabel = label,
+                    height = h,
+                    fps = fps,
+                    formatName = CodecSupportHelper.readableCodec(codecs, rawFormat),
+                    codec = codecs,
+                    mimeType = cleanMime.ifBlank { "video/mp4" },
+                    url = url,
+                    isVideoOnly = isVideoOnly,
+                    bitrate = bitrate
+                )
+            } else if (cleanMime.startsWith("audio/")) {
+                val trackObj = f.optJSONObject("audioTrack")
+                val trackName = trackObj?.optString("displayName")?.takeIf { it.isNotBlank() }
+                val trackId = trackObj?.optString("id")?.takeIf { it.isNotBlank() }
+                val isDefault = trackObj?.optBoolean("audioIsDefault") == true
+                val locale = trackId?.substringBefore('.')?.takeIf { it.length in 2..8 }
+                val trackType = when {
+                    isDefault || trackName?.contains("original", ignoreCase = true) == true -> "ORIGINAL"
+                    trackName != null -> "DUBBED"
+                    else -> null
+                }
+                val formatName = if (cleanMime.contains("webm")) "Opus" else "M4A"
+                audioRaw += AudioStreamOption(
+                    id = "${itag}_${trackId.orEmpty()}_$bitrate",
+                    bitrateKbps = (bitrate / 1000).coerceAtLeast(0),
+                    formatName = formatName,
+                    mimeType = cleanMime.ifBlank { "audio/mp4" },
+                    url = url,
+                    trackId = trackId,
+                    trackName = trackName,
+                    localeCode = locale,
+                    trackType = trackType
+                )
+            }
+        }
+
+        streamingData.optJSONArray("formats")?.let { arr ->
+            for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { parseFmt(it, false) }
+        }
+        streamingData.optJSONArray("adaptiveFormats")?.let { arr ->
+            for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { parseFmt(it, true) }
+        }
+
+        val hlsUrl = streamingData.optString("hlsManifestUrl").takeIf { it.isNotBlank() }
+        val dashUrl = streamingData.optString("dashManifestUrl").takeIf { it.isNotBlank() }
+        if (videoRaw.isEmpty() && audioRaw.isEmpty() && hlsUrl == null && dashUrl == null) {
+            return null
+        }
+
+        val sortedAudio = audioRaw
+            .sortedWith(
+                compareBy<AudioStreamOption> {
+                    when (it.trackType) {
+                        "ORIGINAL" -> 0
+                        null -> 1
+                        "DUBBED" -> 2
+                        else -> 3
+                    }
+                }
+                    .thenByDescending { it.formatName.contains("M4A", ignoreCase = true) }
+                    .thenByDescending { it.bitrateKbps }
+            )
+            .distinctBy { it.trackKey }
+
+        val preferVideoOnly = sortedAudio.size > 1
+        val sortedVideo = videoRaw
+            .sortedWith(
+                compareByDescending<VideoStreamOption> { it.height }
+                    .thenByDescending { it.fps }
+                    .thenByDescending { CodecSupportHelper.codecPriority(it.codec) }
+                    .thenBy { if (preferVideoOnly) !it.isVideoOnly else it.isVideoOnly }
+                    .thenByDescending { it.bitrate }
+            )
+            .distinctBy { it.qualityLabel }
+
+        val details = json.optJSONObject("videoDetails")
+        val channelId = details?.optString("channelId").orEmpty()
+        val channelUrl = if (channelId.isNotBlank()) "https://www.youtube.com/channel/$channelId" else ""
+        val thumbArr = details?.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+        val thumb = (0 until (thumbArr?.length() ?: 0))
+            .mapNotNull { thumbArr?.optJSONObject(it)?.optString("url") }
+            .lastOrNull()
+            ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+        val avatar = if (channelUrl.isNotBlank()) ChannelAvatarCache.get(channelUrl) else ""
+
+        return VideoDetails(
+            url = watchUrl,
+            title = details?.optString("title").orEmpty(),
+            channelName = details?.optString("author").orEmpty(),
+            channelUrl = channelUrl,
+            channelAvatarUrl = avatar,
+            subscriberCount = -1L,
+            viewCount = details?.optString("viewCount")?.toLongOrNull() ?: -1L,
+            likeCount = -1L,
+            uploadDate = "",
+            description = details?.optString("shortDescription").orEmpty(),
+            thumbnailUrl = thumb,
+            durationSeconds = details?.optString("lengthSeconds")?.toLongOrNull() ?: 0L,
+            isLive = details?.optBoolean("isLiveContent") == true &&
+                (details.optString("lengthSeconds").toLongOrNull() ?: 0L) == 0L,
+            hlsUrl = hlsUrl,
+            dashMpdUrl = dashUrl,
+            videoStreams = sortedVideo,
+            audioStreams = sortedAudio,
+            relatedVideos = emptyList(),
+            extractedClient = if (isIos) "IOS" else "ANDROID_VR"
         )
     }
 

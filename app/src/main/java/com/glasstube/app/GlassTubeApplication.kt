@@ -5,10 +5,12 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import com.glasstube.app.data.account.AccountRepository
 import com.glasstube.app.data.account.YouTubeWebRepository
+import com.glasstube.app.data.extractor.RecommendationEngine
 import com.glasstube.app.data.extractor.YoutubeRepository
 import com.glasstube.app.data.local.AppSettingsRepository
 import com.glasstube.app.data.local.GlassTubeDatabase
 import com.glasstube.app.download.DownloadCoordinator
+import com.glasstube.app.player.PlaybackGuardian
 import com.glasstube.app.player.PlayerManager
 import com.glasstube.app.shorts.ShortsRepository
 
@@ -21,6 +23,10 @@ class GlassTubeApplication : Application() {
     lateinit var database: GlassTubeDatabase
         private set
     lateinit var youtubeRepository: YoutubeRepository
+        private set
+    lateinit var recommendationEngine: RecommendationEngine
+        private set
+    lateinit var playbackGuardian: PlaybackGuardian
         private set
     lateinit var shortsRepository: ShortsRepository
         private set
@@ -40,6 +46,8 @@ class GlassTubeApplication : Application() {
         createDownloadNotificationChannel()
         database = GlassTubeDatabase.getInstance(this)
         youtubeRepository = YoutubeRepository().apply { ensureInitialized() }
+        recommendationEngine = RecommendationEngine(this)
+        playbackGuardian = PlaybackGuardian(this)
         shortsRepository = ShortsRepository(this, youtubeRepository)
         accountRepository = AccountRepository(this)
         youtubeWebRepository = YouTubeWebRepository(this)
@@ -51,7 +59,9 @@ class GlassTubeApplication : Application() {
         playerManager = PlayerManager(
             context = this,
             repository = youtubeRepository,
-            watchHistoryDao = database.watchHistoryDao()
+            watchHistoryDao = database.watchHistoryDao(),
+            recommendationEngine = recommendationEngine,
+            playbackGuardian = playbackGuardian
         )
         downloadCoordinator = DownloadCoordinator(
             context = this,

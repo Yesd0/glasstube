@@ -53,6 +53,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import coil3.compose.AsyncImage
@@ -282,7 +283,8 @@ fun PlaylistDetailSheet(
     onRemoveItem: (String, String) -> Unit,
     onDeletePlaylist: (String) -> Unit,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    extraBottomPadding: Dp = 0.dp
 ) {
     Box(modifier = modifier.fillMaxSize()) {
         AmbientMonochromeBackdrop()
@@ -376,7 +378,7 @@ fun PlaylistDetailSheet(
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 24.dp)
+                    contentPadding = PaddingValues(bottom = 24.dp + extraBottomPadding)
                 ) {
                     item(key = "play_all_row") {
                         Row(

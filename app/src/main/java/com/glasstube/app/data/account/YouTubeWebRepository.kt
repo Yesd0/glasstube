@@ -48,6 +48,20 @@ data class YouTubeSubscriptionEntry(
     val subscriberCount: Long = -1L
 )
 
+enum class LiveChatMessageKind {
+    CHAT,
+    SUPER_CHAT,
+    SUPER_STICKER,
+    MEMBERSHIP,
+    GIFT,
+    SYSTEM
+}
+
+enum class LiveChatMode(val label: String) {
+    TOP_CHAT("Top chat"),
+    LIVE_CHAT("Live chat")
+}
+
 data class LiveChatMessage(
     val id: String,
     val authorName: String,
@@ -56,16 +70,21 @@ data class LiveChatMessage(
     val timestampText: String,
     val isAuthorOwner: Boolean = false,
     val isAuthorModerator: Boolean = false,
-    val isAuthorVerified: Boolean = false
+    val isAuthorVerified: Boolean = false,
+    val isAuthorMember: Boolean = false,
+    val messageKind: LiveChatMessageKind = LiveChatMessageKind.CHAT,
+    val amountText: String = ""
 )
 
 data class LiveChatPage(
     val messages: List<LiveChatMessage>,
     val continuation: String?,
     val sendParams: String? = null,
-    val timeoutMs: Long = 4500L,
+    val timeoutMs: Long = 2200L,
     val isReplay: Boolean = false,
-    val isAvailable: Boolean = true
+    val isAvailable: Boolean = true,
+    val topChatContinuation: String? = null,
+    val liveChatContinuation: String? = null
 )
 
 sealed interface WebActionResult {
@@ -925,36 +944,119 @@ class YouTubeWebRepository(context: Context) {
                         ?.optJSONObject("addChatItemAction")
                     ?: continue
                 val item = addChatAction.optJSONObject("item") ?: continue
+
                 val textRenderer = item.optJSONObject("liveChatTextMessageRenderer")
                 val paidRenderer = item.optJSONObject("liveChatPaidMessageRenderer")
-                val target = textRenderer ?: paidRenderer ?: continue
+                val stickerRenderer = item.optJSONObject("liveChatPaidStickerRenderer")
+                val membershipRenderer = item.optJSONObject("liveChatMembershipItemRenderer")
+                val giftRenderer = item.optJSONObject("liveChatSponsorshipsGiftPurchaseAnnouncementRenderer")
+                val engagementRenderer = item.optJSONObject("liveChatViewerEngagementMessageRenderer")
+
+                val messageKind: LiveChatMessageKind
+                val target: JSONObject
+                var badgeSource: JSONObject
+                var author: String
+                var avatar: String
+                var amountText = ""
+                var messageText: String
+
+                when {
+                    textRenderer != null -> {
+                        messageKind = LiveChatMessageKind.CHAT
+                        target = textRenderer
+                        badgeSource = textRenderer
+                        author = textRenderer.optJSONObject("authorName")?.let { readTextObj(it) }.orEmpty()
+                        avatar = textRenderer.optJSONObject("authorPhoto")?.let { bestThumbnail(it) }.orEmpty()
+                        messageText = textRenderer.optJSONObject("message")?.let { readTextObj(it) }.orEmpty().trim()
+                    }
+                    paidRenderer != null -> {
+                        messageKind = LiveChatMessageKind.SUPER_CHAT
+                        target = paidRenderer
+                        badgeSource = paidRenderer
+                        author = paidRenderer.optJSONObject("authorName")?.let { readTextObj(it) }.orEmpty()
+                        avatar = paidRenderer.optJSONObject("authorPhoto")?.let { bestThumbnail(it) }.orEmpty()
+                        amountText = paidRenderer.optJSONObject("purchaseAmountText")?.let { readTextObj(it) }.orEmpty().trim()
+                        messageText = paidRenderer.optJSONObject("message")?.let { readTextObj(it) }.orEmpty().trim()
+                            .ifBlank { if (amountText.isNotBlank()) "Super Chat" else "" }
+                    }
+                    stickerRenderer != null -> {
+                        messageKind = LiveChatMessageKind.SUPER_STICKER
+                        target = stickerRenderer
+                        badgeSource = stickerRenderer
+                        author = stickerRenderer.optJSONObject("authorName")?.let { readTextObj(it) }.orEmpty()
+                        avatar = stickerRenderer.optJSONObject("authorPhoto")?.let { bestThumbnail(it) }.orEmpty()
+                        amountText = stickerRenderer.optJSONObject("purchaseAmountText")?.let { readTextObj(it) }.orEmpty().trim()
+                        messageText = stickerRenderer.optJSONObject("sticker")
+                            ?.optJSONObject("accessibility")
+                            ?.optJSONObject("accessibilityData")
+                            ?.optString("label")
+                            .orEmpty()
+                            .ifBlank { "Super Sticker" }
+                    }
+                    membershipRenderer != null -> {
+                        messageKind = LiveChatMessageKind.MEMBERSHIP
+                        target = membershipRenderer
+                        badgeSource = membershipRenderer
+                        author = membershipRenderer.optJSONObject("authorName")?.let { readTextObj(it) }.orEmpty()
+                        avatar = membershipRenderer.optJSONObject("authorPhoto")?.let { bestThumbnail(it) }.orEmpty()
+                        val subHeader = membershipRenderer.optJSONObject("headerSubtext")?.let { readTextObj(it) }.orEmpty()
+                        val primaryHeader = membershipRenderer.optJSONObject("headerPrimaryText")?.let { readTextObj(it) }.orEmpty()
+                        val body = membershipRenderer.optJSONObject("message")?.let { readTextObj(it) }.orEmpty()
+                        amountText = if (primaryHeader.isNotBlank()) "MEMBER" else "NEW MEMBER"
+                        messageText = listOf(primaryHeader, subHeader, body)
+                            .filter { it.isNotBlank() }
+                            .joinToString(" • ")
+                            .ifBlank { "Joined membership" }
+                    }
+                    giftRenderer != null -> {
+                        messageKind = LiveChatMessageKind.GIFT
+                        target = giftRenderer
+                        val hdr = giftRenderer.optJSONObject("header")?.optJSONObject("liveChatSponsorshipsHeaderRenderer")
+                            ?: continue
+                        badgeSource = hdr
+                        author = hdr.optJSONObject("authorName")?.let { readTextObj(it) }.orEmpty()
+                        avatar = hdr.optJSONObject("authorPhoto")?.let { bestThumbnail(it) }.orEmpty()
+                        amountText = "GIFT"
+                        messageText = hdr.optJSONObject("primaryText")?.let { readTextObj(it) }.orEmpty()
+                            .ifBlank { "Gifted memberships" }
+                    }
+                    engagementRenderer != null -> {
+                        messageKind = LiveChatMessageKind.SYSTEM
+                        target = engagementRenderer
+                        badgeSource = engagementRenderer
+                        author = "YouTube"
+                        avatar = ""
+                        messageText = engagementRenderer.optJSONObject("message")?.let { readTextObj(it) }.orEmpty().trim()
+                    }
+                    else -> continue
+                }
 
                 val id = target.optString("id").ifBlank { UUID.randomUUID().toString() }
-                val author = target.optJSONObject("authorName")?.let { readTextObj(it) }.orEmpty()
-                val avatar = target.optJSONObject("authorPhoto")?.let { bestThumbnail(it) }.orEmpty()
-                val messageText = buildString {
-                    val paidAmount = paidRenderer?.optJSONObject("purchaseAmountText")?.let { readTextObj(it) }
-                    if (!paidAmount.isNullOrBlank()) append("[$paidAmount] ")
-                    append(target.optJSONObject("message")?.let { readTextObj(it) }.orEmpty())
-                }.trim()
                 if (author.isBlank() || messageText.isBlank()) continue
                 val tsText = target.optJSONObject("timestampText")?.let { readTextObj(it) }.orEmpty()
 
                 var isOwner = false
                 var isMod = false
                 var isVerified = false
-                val badges = target.optJSONArray("authorBadges")
+                var isMember = messageKind == LiveChatMessageKind.MEMBERSHIP
+                val badges = badgeSource.optJSONArray("authorBadges")
                 if (badges != null) {
                     for (b in 0 until badges.length()) {
-                        val iconType = badges.optJSONObject(b)
+                        val badgeRenderer = badges.optJSONObject(b)
                             ?.optJSONObject("liveChatAuthorBadgeRenderer")
-                            ?.optJSONObject("icon")
+                            ?: continue
+                        val iconType = badgeRenderer
+                            .optJSONObject("icon")
                             ?.optString("iconType")
                             .orEmpty()
+                        val tooltip = badgeRenderer.optString("tooltip")
                         when (iconType) {
                             "OWNER" -> isOwner = true
                             "MODERATOR" -> isMod = true
                             "VERIFIED" -> isVerified = true
+                        }
+                        if (badgeRenderer.has("customThumbnail") || tooltip.contains("member", ignoreCase = true)) {
+                            isMember = true
                         }
                     }
                 }
@@ -966,13 +1068,41 @@ class YouTubeWebRepository(context: Context) {
                     timestampText = tsText,
                     isAuthorOwner = isOwner,
                     isAuthorModerator = isMod,
-                    isAuthorVerified = isVerified
+                    isAuthorVerified = isVerified,
+                    isAuthorMember = isMember,
+                    messageKind = messageKind,
+                    amountText = amountText
                 )
             }
         }
 
+        var topChatCont: String? = null
+        var liveChatModeCont: String? = null
+        val subMenuItems = liveChatCont
+            .optJSONObject("header")
+            ?.optJSONObject("liveChatHeaderRenderer")
+            ?.optJSONObject("viewSelector")
+            ?.optJSONObject("sortFilterSubMenuRenderer")
+            ?.optJSONArray("subMenuItems")
+        if (subMenuItems != null) {
+            for (s in 0 until subMenuItems.length()) {
+                val sub = subMenuItems.optJSONObject(s) ?: continue
+                val title = sub.optString("title").lowercase()
+                val tok = sub.optJSONObject("continuation")
+                    ?.optJSONObject("reloadContinuationData")
+                    ?.optString("continuation")
+                    ?.takeIf { it.isNotBlank() }
+                    ?: continue
+                if (title.contains("top")) {
+                    topChatCont = tok
+                } else if (title.contains("live")) {
+                    liveChatModeCont = tok
+                }
+            }
+        }
+
         var nextCont: String? = null
-        var timeoutMs = 4500L
+        var timeoutMs = 2200L
         var isReplay = isReplayHint
         val continuations = liveChatCont.optJSONArray("continuations")
         if (continuations != null) {
@@ -985,15 +1115,15 @@ class YouTubeWebRepository(context: Context) {
                 when {
                     inv != null -> {
                         nextCont = inv.optString("continuation").takeIf { it.isNotBlank() }
-                        timeoutMs = inv.optLong("timeoutMs", 4500L).coerceIn(2500L, 12000L)
+                        timeoutMs = inv.optLong("timeoutMs", 2200L).coerceIn(1200L, 5000L)
                     }
                     timed != null -> {
                         nextCont = timed.optString("continuation").takeIf { it.isNotBlank() }
-                        timeoutMs = timed.optLong("timeoutMs", 4500L).coerceIn(2500L, 12000L)
+                        timeoutMs = timed.optLong("timeoutMs", 2200L).coerceIn(1200L, 5000L)
                     }
                     replay != null -> {
                         nextCont = replay.optString("continuation").takeIf { it.isNotBlank() }
-                        timeoutMs = replay.optLong("timeUntilLastMessageMsec", 4000L).coerceIn(2500L, 10000L)
+                        timeoutMs = replay.optLong("timeUntilLastMessageMsec", 2500L).coerceIn(1500L, 5500L)
                         isReplay = true
                     }
                     reload != null -> {
@@ -1004,17 +1134,15 @@ class YouTubeWebRepository(context: Context) {
             }
         }
 
-        val sendParams = findJsonObject(liveChatCont, "sendLiveChatMessageEndpoint")
-            ?.optString("params")
-            ?.takeIf { it.isNotBlank() }
-
         return LiveChatPage(
             messages = messages,
             continuation = nextCont,
-            sendParams = sendParams,
+            sendParams = null,
             timeoutMs = timeoutMs,
             isReplay = isReplay,
-            isAvailable = true
+            isAvailable = true,
+            topChatContinuation = topChatCont,
+            liveChatContinuation = liveChatModeCont
         )
     }
 

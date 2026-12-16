@@ -3,6 +3,7 @@ package com.glasstube.app.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,10 +21,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Headphones
@@ -33,6 +37,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SwitchAccount
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -103,24 +108,27 @@ fun LibraryScreen(
             bottom = bottomContentPadding
         )
     ) {
-        // YouTube-style Profile Banner
+        // Authentic YouTube-style "You" Profile Header
         item(key = "you_profile_header") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(top = 8.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenYourChannel)
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(56.dp)
+                            .size(70.dp)
                             .clip(CircleShape)
-                            .border(1.dp, MonochromeColors.SpecularBright, CircleShape)
+                            .border(1.2.dp, MonochromeColors.SpecularBright, CircleShape)
                             .background(MonochromeColors.Graphite)
                             .clickable(onClick = onOpenAccount),
                         contentAlignment = Alignment.Center
@@ -139,7 +147,7 @@ fun LibraryScreen(
                                     .firstOrNull()?.uppercaseChar()?.toString() ?: "G"
                                 Text(
                                     text = ch,
-                                    style = MaterialTheme.typography.headlineSmall.copy(
+                                    style = MaterialTheme.typography.headlineMedium.copy(
                                         fontWeight = FontWeight.Bold
                                     )
                                 )
@@ -149,47 +157,75 @@ fun LibraryScreen(
                                     imageVector = Icons.Rounded.Person,
                                     contentDescription = "Profile",
                                     tint = MonochromeColors.PureLight,
-                                    modifier = Modifier.size(28.dp)
+                                    modifier = Modifier.size(32.dp)
                                 )
                             }
                         }
                     }
 
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (session.isSignedIn) {
-                                session.displayName.ifBlank { session.username }
-                            } else {
-                                "Guest Profile"
-                            },
-                            style = MaterialTheme.typography.headlineSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = if (isYouTubeConnected) {
-                                "@${session.username} • YouTube Connected"
-                            } else {
-                                "@${session.username} • Local Profile"
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = if (session.isSignedIn) {
+                                    session.displayName.ifBlank { session.username }
+                                } else {
+                                    "Guest Profile"
+                                },
+                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (isYouTubeConnected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = "Connected",
+                                    tint = MonochromeColors.PureLight,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "@${session.username} • View channel",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MonochromeColors.Silver,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MonochromeColors.Silver,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Horizontal pill bar mirroring YouTube mobile's "You" tab
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     MonochromeGlassPill(
-                        label = "View Channel",
-                        icon = Icons.Rounded.Tv,
+                        label = "Switch account",
+                        icon = Icons.Rounded.SwitchAccount,
                         selected = isYouTubeConnected,
-                        onClick = onOpenYourChannel
+                        onClick = onOpenAccount
                     )
                     MonochromeGlassPill(
-                        label = "Account",
-                        icon = Icons.Rounded.Person,
-                        onClick = onOpenAccount
+                        label = "Your channel",
+                        icon = Icons.Rounded.Tv,
+                        onClick = onOpenYourChannel
                     )
                     MonochromeGlassPill(
                         label = "Settings",
@@ -198,7 +234,7 @@ fun LibraryScreen(
                     )
                 }
             }
-            HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
+            HorizontalDivider(thickness = 0.6.dp, color = MonochromeColors.SpecularDim)
         }
 
         // Watch History Carousel / Full List
@@ -354,6 +390,71 @@ fun LibraryScreen(
                 )
             }
         }
+
+        // Clean YouTube-style menu shortcuts below Downloads
+        item(key = "you_footer_menu") {
+            Spacer(modifier = Modifier.height(10.dp))
+            HorizontalDivider(thickness = 0.6.dp, color = MonochromeColors.SpecularDim)
+            YouTabMenuRow(
+                icon = Icons.Rounded.Tv,
+                label = "Your channel",
+                trailingText = if (isYouTubeConnected) "Connected" else null,
+                onClick = onOpenYourChannel
+            )
+            YouTabMenuRow(
+                icon = Icons.Rounded.SwitchAccount,
+                label = "Switch account",
+                onClick = onOpenAccount
+            )
+            YouTabMenuRow(
+                icon = Icons.Rounded.Settings,
+                label = "Settings",
+                onClick = onOpenSettings
+            )
+        }
+    }
+}
+
+@Composable
+private fun YouTabMenuRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    trailingText: String? = null,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MonochromeColors.PureLight,
+            modifier = Modifier.size(22.dp)
+        )
+        Spacer(modifier = Modifier.width(16.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+            modifier = Modifier.weight(1f)
+        )
+        if (!trailingText.isNullOrBlank()) {
+            Text(
+                text = trailingText,
+                style = MaterialTheme.typography.labelSmall,
+                color = MonochromeColors.Silver,
+                modifier = Modifier.padding(end = 6.dp)
+            )
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MonochromeColors.Ash,
+            modifier = Modifier.size(20.dp)
+        )
     }
 }
 

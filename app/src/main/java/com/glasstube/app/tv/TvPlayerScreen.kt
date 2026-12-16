@@ -879,7 +879,10 @@ private fun TvPlayerLiveChatDrawerContent(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Live Chat", style = MaterialTheme.typography.headlineSmall)
+            Text(
+                text = if (liveChatState.isReplay) "Chat Replay" else "Live Chat",
+                style = MaterialTheme.typography.headlineSmall
+            )
             TvCircleButton(icon = Icons.Rounded.Close, contentDescription = "Close", size = 38.dp, onClick = onClose)
         }
         HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
@@ -888,19 +891,48 @@ private fun TvPlayerLiveChatDrawerContent(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             items(liveChatState.messages, key = { it.id }) { msg ->
+                val isHighlighted = msg.messageKind != com.glasstube.app.data.account.LiveChatMessageKind.CHAT &&
+                    msg.messageKind != com.glasstube.app.data.account.LiveChatMessageKind.SYSTEM
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFF14141A))
-                        .padding(10.dp)
+                        .background(if (isHighlighted) Color(0xFF23232D) else Color(0xFF14141A))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    Text(
-                        text = msg.authorName,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MonochromeColors.Silver,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = msg.authorName,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (msg.isAuthorOwner || isHighlighted) MonochromeColors.PureLight else MonochromeColors.Silver,
+                            fontWeight = FontWeight.Bold
+                        )
+                        val badge = when {
+                            msg.isAuthorOwner -> "OWNER"
+                            msg.isAuthorModerator -> "MOD"
+                            msg.isAuthorMember -> "MEMBER"
+                            else -> null
+                        }
+                        if (badge != null) {
+                            Text(
+                                text = badge,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MonochromeColors.PureLight
+                            )
+                        }
+                        if (msg.amountText.isNotBlank()) {
+                            Text(
+                                text = msg.amountText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MonochromeColors.PureLight,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                     Text(
                         text = msg.messageText,
                         style = MaterialTheme.typography.bodySmall,

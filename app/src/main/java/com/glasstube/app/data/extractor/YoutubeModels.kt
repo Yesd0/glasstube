@@ -97,7 +97,8 @@ data class VideoDetails(
     val dashMpdUrl: String? = null,
     val videoStreams: List<VideoStreamOption>,
     val audioStreams: List<AudioStreamOption>,
-    val relatedVideos: List<VideoItem>
+    val relatedVideos: List<VideoItem>,
+    val extractedClient: String = "NEWPIPE"
 )
 
 data class ChannelDetails(
