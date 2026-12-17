@@ -26,6 +26,7 @@ import com.glasstube.app.data.extractor.VideoStreamOption
 import com.glasstube.app.data.local.AppIconOption
 import com.glasstube.app.data.local.AppSettingsState
 import com.glasstube.app.data.local.DownloadEntity
+import com.glasstube.app.data.local.GlassPreset
 import com.glasstube.app.data.local.PlaylistEntity
 import com.glasstube.app.data.local.PlaylistItemEntity
 import com.glasstube.app.data.local.SearchHistoryEntity
@@ -282,9 +283,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         viewModelScope.launch {
-            subscriptions.collect { subs ->
-                refreshSubscriptionsFeed(subs)
-            }
+            subscriptions
+                .map { list -> list.map { it.channelUrl }.sorted() }
+                .distinctUntilChanged()
+                .collect { urls ->
+                    if (urls.isEmpty()) {
+                        _subscriptionsFeedState.value = SubscriptionsUiState()
+                    } else if (_selectedTab.value == AppTab.SUBSCRIPTIONS || _subscriptionsFeedState.value.videos.isNotEmpty()) {
+                        refreshSubscriptionsFeed(subscriptions.value)
+                    }
+                }
         }
 
         viewModelScope.launch {
@@ -355,6 +363,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectTab(tab: AppTab) {
+        // Close any full-screen transient overlay so tab taps always feel crisp and predictable.
+        if (_searchState.value.isOpen) closeSearch()
+        if (_accountState.value.isOpen) closeAccountSheet()
+        if (_isSettingsOpen.value) closeSettings()
+        if (_channelState.value.isOpen) closeChannel()
+        if (_activePlaylist.value != null) closePlaylist()
+
         _selectedTab.value = tab
         if (tab == AppTab.SHORTS) {
             if (playerManager.uiState.value.isPlaying) {
@@ -362,6 +377,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (_shortsState.value.items.isEmpty() && !_shortsState.value.isLoading) {
                 loadShortsFeed(reset = true)
+            }
+        } else if (tab == AppTab.SUBSCRIPTIONS) {
+            val subs = subscriptions.value
+            if (subs.isNotEmpty() && _subscriptionsFeedState.value.videos.isEmpty() && !_subscriptionsFeedState.value.isLoading) {
+                refreshSubscriptionsFeed(subs)
             }
         }
     }
@@ -510,6 +530,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setAutoPip(enabled: Boolean) = settingsRepository.setAutoPip(enabled)
     fun setStartAudioOnly(enabled: Boolean) = settingsRepository.setStartAudioOnly(enabled)
     fun setAmbientModeEnabled(enabled: Boolean) = settingsRepository.setAmbientModeEnabled(enabled)
+    fun applyGlassPreset(preset: GlassPreset) = settingsRepository.applyGlassPreset(preset)
+    fun setFrostedBlurDp(blurDp: Float) = settingsRepository.setFrostedBlurDp(blurDp)
+    fun setGlassOpacity(opacity: Float) = settingsRepository.setGlassOpacity(opacity)
     fun setEdgeRefractionLevel(level: Float) = settingsRepository.setEdgeRefractionLevel(level)
 
     fun clearSearchHistory() {

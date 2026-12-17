@@ -80,6 +80,8 @@ import com.glasstube.app.ui.theme.AmbientMonochromeBackdrop
 import com.glasstube.app.ui.theme.FrostedGlassCard
 import com.glasstube.app.ui.theme.MonochromeColors
 import com.glasstube.app.ui.theme.MonochromeGlassPill
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 
 @Composable
 fun SearchScreen(
@@ -102,6 +104,7 @@ fun SearchScreen(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     extraBottomPadding: Dp = 0.dp,
+    hazeSourceState: HazeState? = null,
     onSaveToPlaylist: ((com.glasstube.app.data.extractor.VideoItem) -> Unit)? = null
 ) {
     val focusRequester = remember { FocusRequester() }
@@ -132,7 +135,11 @@ fun SearchScreen(
         }
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .then(if (hazeSourceState != null) Modifier.hazeSource(hazeSourceState) else Modifier)
+    ) {
         AmbientMonochromeBackdrop()
 
         Column(
@@ -159,10 +166,10 @@ fun SearchScreen(
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp)
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(MonochromeColors.GlassFillLow)
-                        .border(1.dp, MonochromeColors.SpecularMid, RoundedCornerShape(24.dp))
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Color(0xFF16161B))
+                        .border(0.75.dp, MonochromeColors.SpecularMid, RoundedCornerShape(22.dp))
                         .padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {

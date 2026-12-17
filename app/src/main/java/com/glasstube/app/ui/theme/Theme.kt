@@ -11,18 +11,19 @@ import androidx.compose.ui.unit.sp
 
 object MonochromeColors {
     val Obsidian = Color(0xFF000000)
-    val Charcoal = Color(0xFF0A0A0C)
+    val Charcoal = Color(0xFF0B0B0E)
     val Graphite = Color(0xFF141418)
-    val Smoke = Color(0xFF1E1E24)
+    val Smoke = Color(0xFF1D1D24)
     val PureLight = Color(0xFFF5F5F7)
-    val Silver = Color(0xFFA2A2AC)
-    val Ash = Color(0xFF6A6A74)
-    val GlassFillLow = Color(0x12FFFFFF)
-    val GlassFillMid = Color(0x1EFFFFFF)
-    val GlassFillHigh = Color(0x2EFFFFFF)
-    val SpecularBright = Color(0x4DFFFFFF)
-    val SpecularMid = Color(0x1FFFFFFF)
-    val SpecularDim = Color(0x0DFFFFFF)
+    val Silver = Color(0xFFA8A8B2)
+    val Ash = Color(0xFF6E6E78)
+    val LiveAccent = Color(0xFFFF4545)
+    val GlassFillLow = Color(0x14FFFFFF)
+    val GlassFillMid = Color(0x20FFFFFF)
+    val GlassFillHigh = Color(0x30FFFFFF)
+    val SpecularBright = Color(0x48FFFFFF)
+    val SpecularMid = Color(0x1AFFFFFF)
+    val SpecularDim = Color(0x10FFFFFF)
 }
 
 private val MonochromeColorScheme = darkColorScheme(

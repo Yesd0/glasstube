@@ -218,8 +218,10 @@ fun HomeScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Recommended for you",
-                                style = MaterialTheme.typography.labelMedium.copy(color = MonochromeColors.Silver)
+                                text = "For You",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    color = MonochromeColors.PureLight
+                                )
                             )
                             MonochromeGlassPill(
                                 label = "Refresh",

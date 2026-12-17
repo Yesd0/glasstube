@@ -11,6 +11,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,9 +29,16 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AddToHomeScreen
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,6 +51,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -50,21 +59,34 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.glasstube.app.BuildConfig
 import com.glasstube.app.data.extractor.AudioTrackPreferences
 import com.glasstube.app.data.extractor.ContentRegions
 import com.glasstube.app.data.local.AppIconOption
 import com.glasstube.app.data.local.AppSettingsState
+import com.glasstube.app.data.local.GlassPreset
 import com.glasstube.app.ui.theme.AmbientMonochromeBackdrop
 import com.glasstube.app.ui.theme.FrostedGlassCard
 import com.glasstube.app.ui.theme.MonochromeColors
 import com.glasstube.app.ui.theme.MonochromeGlassPill
+import com.glasstube.app.ui.theme.liquidGlassOverlay
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlin.math.roundToInt
 
+/**
+ * Clean, categorized mobile Settings screen with calculated visual hierarchy,
+ * live adjustable frosted-glass preview, and safe inline history confirmation.
+ */
 @Composable
 fun SettingsScreen(
     state: AppSettingsState,
@@ -79,6 +101,10 @@ fun SettingsScreen(
     onSelectSkipSeconds: (Int) -> Unit,
     onToggleAutoPip: (Boolean) -> Unit,
     onToggleStartAudioOnly: (Boolean) -> Unit,
+    onToggleAmbientMode: (Boolean) -> Unit = {},
+    onApplyGlassPreset: (GlassPreset) -> Unit = {},
+    onSetFrostedBlurDp: (Float) -> Unit = {},
+    onSetGlassOpacity: (Float) -> Unit = {},
     onSetRefractionLevel: (Float) -> Unit,
     onClearHistory: () -> Unit,
     onClearSearchHistory: () -> Unit,
@@ -91,13 +117,17 @@ fun SettingsScreen(
     val customIconPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
-        if (uri != null) {
-            onUploadCustomIcon(uri)
-        }
+        if (uri != null) onUploadCustomIcon(uri)
     }
-    var refractionDraft by remember(state.edgeRefractionLevel) {
-        mutableFloatStateOf(state.edgeRefractionLevel)
-    }
+
+    var blurDraft by remember(state.frostedBlurDp) { mutableFloatStateOf(state.frostedBlurDp) }
+    var opacityDraft by remember(state.glassOpacity) { mutableFloatStateOf(state.glassOpacity) }
+    var refractionDraft by remember(state.edgeRefractionLevel) { mutableFloatStateOf(state.edgeRefractionLevel) }
+    var confirmClearWatch by remember { mutableStateOf(false) }
+    var confirmClearSearch by remember { mutableStateOf(false) }
+
+    val previewHazeState = rememberHazeState()
+    val activePreset = GlassPreset.fromId(state.glassPresetId)
 
     Box(modifier = modifier.fillMaxSize()) {
         AmbientMonochromeBackdrop()
@@ -107,21 +137,18 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // Sticky clean top header
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 IconButton(
                     onClick = onClose,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .border(1.dp, MonochromeColors.SpecularBright, CircleShape)
+                    modifier = Modifier.size(40.dp)
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -129,61 +156,343 @@ fun SettingsScreen(
                         tint = MonochromeColors.PureLight
                     )
                 }
-                Text("App Settings", style = MaterialTheme.typography.headlineSmall)
-            }
-
-            // App Icon Switcher
-            FrostedGlassCard(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text("App Launcher Icon", style = MaterialTheme.typography.titleMedium)
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Switch between monochrome pixel-art YT icons. Your launcher may take a few seconds to refresh.",
-                        style = MaterialTheme.typography.bodyMedium
+                        text = "Settings",
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
                     )
+                    Text(
+                        text = "Appearance, glass optics, playback & privacy",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MonochromeColors.Silver
+                    )
+                }
+            }
+            HorizontalDivider(thickness = 0.6.dp, color = MonochromeColors.SpecularDim)
 
-                    AppIconOption.entries.forEach { option ->
-                        val selected = option.id == state.selectedIconId
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp)
+            ) {
+                // 1. Appearance & Frosted Glass
+                SettingsSection(
+                    icon = Icons.Rounded.BlurOn,
+                    title = "Appearance & Glass",
+                    subtitle = activePreset.description
+                ) {
+                    // Live Frosted / Liquid Glass Preview Box
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(92.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .hazeSource(previewHazeState)
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(
+                                            Color(0xFF0E0E12),
+                                            Color(0xFF42424E),
+                                            Color(0xFF0B0B0F),
+                                            Color(0xFF6B6B7A)
+                                        )
+                                    )
+                                )
+                        ) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val step = size.width / 8f
+                                for (i in 0..8) {
+                                    drawRect(
+                                        color = if (i % 2 == 0) Color(0x35FFFFFF) else Color(0x10000000),
+                                        topLeft = Offset(i * step, 0f),
+                                        size = Size(step * 0.55f, size.height)
+                                    )
+                                }
+                                drawCircle(
+                                    color = Color(0x88FFFFFF),
+                                    radius = size.height * 0.42f,
+                                    center = Offset(size.width * 0.78f, size.height * 0.48f)
+                                )
+                                drawCircle(
+                                    color = Color(0x55FFFFFF),
+                                    radius = size.height * 0.28f,
+                                    center = Offset(size.width * 0.20f, size.height * 0.56f)
+                                )
+                            }
+                        }
+
                         Row(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(if (selected) MonochromeColors.GlassFillLow else Color.Transparent)
-                                .border(
-                                    width = 1.dp,
-                                    color = if (selected) MonochromeColors.SpecularBright else MonochromeColors.SpecularDim,
-                                    shape = RoundedCornerShape(16.dp)
+                                .align(Alignment.Center)
+                                .padding(horizontal = 18.dp)
+                                .liquidGlassOverlay(
+                                    hazeState = previewHazeState,
+                                    shape = RoundedCornerShape(20.dp),
+                                    edgeRefractionWidth = 14.dp,
+                                    refractionMultiplier = refractionDraft,
+                                    overrideBlurDp = blurDraft,
+                                    overrideOpacity = opacityDraft
                                 )
-                                .clickable { onSelectAppIcon(option) }
-                                .padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .padding(horizontal = 18.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            PixelIconPreview(option = option, modifier = Modifier.size(44.dp))
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(option.label, style = MaterialTheme.typography.titleMedium)
-                                Text(option.description, style = MaterialTheme.typography.labelSmall)
-                            }
-                            if (selected) {
-                                Icon(
-                                    imageVector = Icons.Rounded.CheckCircle,
-                                    contentDescription = "Active",
-                                    tint = MonochromeColors.PureLight
-                                )
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = MonochromeColors.PureLight,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Live Glass Preview • ${blurDraft.roundToInt()}dp blur",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                        }
+                    }
+
+                    // Preset chips
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        GlassPreset.entries.forEach { preset ->
+                            MonochromeGlassPill(
+                                label = preset.label,
+                                selected = state.glassPresetId == preset.id,
+                                onClick = {
+                                    blurDraft = preset.blurDp
+                                    opacityDraft = preset.opacity
+                                    refractionDraft = preset.refraction
+                                    onApplyGlassPreset(preset)
+                                }
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(thickness = 0.6.dp, color = MonochromeColors.SpecularDim)
+
+                    SettingSliderRow(
+                        label = "Frosted Glass Blur",
+                        valueText = if (blurDraft < 0.5f) "Off" else "${blurDraft.roundToInt()} dp",
+                        value = blurDraft,
+                        valueRange = 0f..28f,
+                        onValueChange = { blurDraft = it },
+                        onValueChangeFinished = { onSetFrostedBlurDp(blurDraft) }
+                    )
+
+                    SettingSliderRow(
+                        label = "Glass Tint Opacity",
+                        valueText = "${(opacityDraft * 100).roundToInt()}%",
+                        value = opacityDraft,
+                        valueRange = 0.05f..0.92f,
+                        onValueChange = { opacityDraft = it },
+                        onValueChangeFinished = { onSetGlassOpacity(opacityDraft) }
+                    )
+
+                    SettingSliderRow(
+                        label = "Edge Refraction",
+                        valueText = if (refractionDraft < 0.05f) "Off" else "${(refractionDraft * 100).roundToInt()}%",
+                        value = refractionDraft,
+                        valueRange = 0f..1.4f,
+                        onValueChange = { refractionDraft = it },
+                        onValueChangeFinished = { onSetRefractionLevel(refractionDraft) }
+                    )
+
+                    HorizontalDivider(thickness = 0.6.dp, color = MonochromeColors.SpecularDim)
+
+                    SettingsToggleRow(
+                        title = "Landscape Ambient Glow",
+                        subtitle = "Soft color glow behind fullscreen video",
+                        checked = state.ambientModeEnabled,
+                        onCheckedChange = onToggleAmbientMode
+                    )
+                }
+
+                // 2. Video & Playback
+                SettingsSection(
+                    icon = Icons.Rounded.PlayCircle,
+                    title = "Video & Playback",
+                    subtitle = "Quality, audio language defaults & gestures"
+                ) {
+                    SettingsLabeledValue("Default Video Quality", state.defaultQualityLabel)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        qualityChoices.forEach { q ->
+                            MonochromeGlassPill(
+                                label = q,
+                                selected = state.defaultQualityLabel == q,
+                                onClick = { onSelectDefaultQuality(q) }
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(thickness = 0.6.dp, color = MonochromeColors.SpecularDim)
+
+                    SettingsLabeledValue(
+                        "Preferred Audio • Videos",
+                        AudioTrackPreferences.labelForCode(state.preferredVideoAudioCode)
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AudioTrackPreferences.LANGUAGES.forEach { lang ->
+                            MonochromeGlassPill(
+                                label = lang.label,
+                                selected = state.preferredVideoAudioCode == lang.code,
+                                onClick = { onSelectPreferredVideoAudio(lang.code) }
+                            )
+                        }
+                    }
+
+                    SettingsLabeledValue(
+                        "Preferred Audio • Shorts",
+                        AudioTrackPreferences.labelForCode(state.preferredShortsAudioCode)
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AudioTrackPreferences.LANGUAGES.forEach { lang ->
+                            MonochromeGlassPill(
+                                label = lang.label,
+                                selected = state.preferredShortsAudioCode == lang.code,
+                                onClick = { onSelectPreferredShortsAudio(lang.code) }
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(thickness = 0.6.dp, color = MonochromeColors.SpecularDim)
+
+                    SettingsLabeledValue("Double-Tap Seek Step", "${state.skipSeconds}s")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        skipChoices.forEach { sec ->
+                            MonochromeGlassPill(
+                                label = "${sec}s",
+                                selected = state.skipSeconds == sec,
+                                onClick = { onSelectSkipSeconds(sec) }
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(thickness = 0.6.dp, color = MonochromeColors.SpecularDim)
+
+                    SettingsToggleRow(
+                        title = "Auto Picture-in-Picture",
+                        subtitle = "Float video automatically when leaving the app",
+                        checked = state.autoPip,
+                        onCheckedChange = onToggleAutoPip
+                    )
+
+                    SettingsToggleRow(
+                        title = "Start in Audio-Only Mode",
+                        subtitle = "Save data by launching streams without video frames",
+                        checked = state.startAudioOnly,
+                        onCheckedChange = onToggleStartAudioOnly
+                    )
+                }
+
+                // 3. Region & Discovery
+                SettingsSection(
+                    icon = Icons.Rounded.Public,
+                    title = "Region & Discovery",
+                    subtitle = "Tailors Trending, Home discovery & Search results"
+                ) {
+                    SettingsLabeledValue(
+                        "Content Region",
+                        "${ContentRegions.labelForCode(state.contentRegionCode)} (${state.contentRegionCode})"
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ContentRegions.OPTIONS.forEach { region ->
+                            MonochromeGlassPill(
+                                label = "${region.label} (${region.code})",
+                                selected = state.contentRegionCode == region.code,
+                                onClick = { onSelectContentRegion(region.code) }
+                            )
+                        }
+                    }
+                }
+
+                // 4. App Icon (2-column compact grid + custom upload)
+                SettingsSection(
+                    icon = Icons.Rounded.Apps,
+                    title = "App Icon",
+                    subtitle = "Monochrome pixel emblems or your own image"
+                ) {
+                    AppIconOption.entries.chunked(2).forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            pair.forEach { option ->
+                                val selected = option.id == state.selectedIconId
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(if (selected) Color(0xFF202028) else Color(0xFF101014))
+                                        .border(
+                                            width = if (selected) 1.1.dp else 0.7.dp,
+                                            color = if (selected) MonochromeColors.PureLight else MonochromeColors.SpecularDim,
+                                            shape = RoundedCornerShape(14.dp)
+                                        )
+                                        .clickable { onSelectAppIcon(option) }
+                                        .padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    PixelIconPreview(option = option, modifier = Modifier.size(36.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = option.label,
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (selected) {
+                                            Text(
+                                                text = "Active",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MonochromeColors.PureLight.copy(alpha = 0.75f)
+                                            )
+                                        }
+                                    }
+                                    if (selected) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CheckCircle,
+                                            contentDescription = "Active",
+                                            tint = MonochromeColors.PureLight,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
 
-                    HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
+                    HorizontalDivider(thickness = 0.6.dp, color = MonochromeColors.SpecularDim)
 
-                    Text("Custom App Icon Image", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        text = "Upload any image from your device for PixcleTube's logo and pin it as a home-screen shortcut icon.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MonochromeColors.Silver
-                    )
                     if (state.customIconPath.isNotBlank()) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -194,16 +503,16 @@ fun SettingsScreen(
                                 contentDescription = "Custom icon",
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
-                                    .size(52.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .border(1.dp, MonochromeColors.SpecularBright, RoundedCornerShape(14.dp))
+                                    .size(48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .border(1.dp, MonochromeColors.SpecularBright, RoundedCornerShape(12.dp))
                             )
                             Column(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 MonochromeGlassPill(
-                                    label = "Add to Home Screen",
+                                    label = "Pin Shortcut to Home",
                                     icon = Icons.Rounded.AddToHomeScreen,
                                     selected = true,
                                     onClick = onPinCustomIconShortcut
@@ -224,263 +533,187 @@ fun SettingsScreen(
                         }
                     } else {
                         MonochromeGlassPill(
-                            label = "Upload Icon from Device",
+                            label = "Upload Custom Icon Image",
                             icon = Icons.Rounded.PhotoLibrary,
                             onClick = { customIconPicker.launch("image/*") }
                         )
                     }
                 }
-            }
 
-            // Playback Preferences
-            FrostedGlassCard(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                // 5. Data & Privacy
+                SettingsSection(
+                    icon = Icons.Rounded.Storage,
+                    title = "Data & History",
+                    subtitle = "Local watch and search history stored only on device"
                 ) {
-                    Text("Playback", style = MaterialTheme.typography.titleMedium)
-
-                    Text("Preferred Resolution", style = MaterialTheme.typography.labelSmall)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        qualityChoices.take(3).forEach { q ->
-                            MonochromeGlassPill(
-                                label = q,
-                                selected = state.defaultQualityLabel == q,
-                                onClick = { onSelectDefaultQuality(q) }
-                            )
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        qualityChoices.drop(3).forEach { q ->
-                            MonochromeGlassPill(
-                                label = q,
-                                selected = state.defaultQualityLabel == q,
-                                onClick = { onSelectDefaultQuality(q) }
-                            )
-                        }
-                    }
-
-                    HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Preferred Audio (Videos)", style = MaterialTheme.typography.labelSmall)
-                        Text(
-                            text = AudioTrackPreferences.labelForCode(state.preferredVideoAudioCode),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MonochromeColors.PureLight
-                        )
-                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        AudioTrackPreferences.LANGUAGES.forEach { lang ->
-                            MonochromeGlassPill(
-                                label = lang.label,
-                                selected = state.preferredVideoAudioCode == lang.code,
-                                onClick = { onSelectPreferredVideoAudio(lang.code) }
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Preferred Audio (Shorts)", style = MaterialTheme.typography.labelSmall)
-                        Text(
-                            text = AudioTrackPreferences.labelForCode(state.preferredShortsAudioCode),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MonochromeColors.PureLight
-                        )
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        AudioTrackPreferences.LANGUAGES.forEach { lang ->
-                            MonochromeGlassPill(
-                                label = lang.label,
-                                selected = state.preferredShortsAudioCode == lang.code,
-                                onClick = { onSelectPreferredShortsAudio(lang.code) }
-                            )
-                        }
-                    }
-
-                    HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Content Region", style = MaterialTheme.typography.labelSmall)
-                        Text(
-                            text = ContentRegions.labelForCode(state.contentRegionCode),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MonochromeColors.PureLight
-                        )
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        ContentRegions.OPTIONS.forEach { region ->
-                            MonochromeGlassPill(
-                                label = "${region.label} (${region.code})",
-                                selected = state.contentRegionCode == region.code,
-                                onClick = { onSelectContentRegion(region.code) }
-                            )
-                        }
-                    }
-
-                    HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
-
-                    Text("Double-Tap Seek Step", style = MaterialTheme.typography.labelSmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        skipChoices.forEach { sec ->
-                            MonochromeGlassPill(
-                                label = "${sec}s",
-                                selected = state.skipSeconds == sec,
-                                onClick = { onSelectSkipSeconds(sec) }
-                            )
-                        }
-                    }
-
-                    HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Auto Picture-in-Picture", style = MaterialTheme.typography.titleMedium)
-                            Text("Enter PiP automatically when leaving expanded video", style = MaterialTheme.typography.labelSmall)
-                        }
-                        Switch(
-                            checked = state.autoPip,
-                            onCheckedChange = onToggleAutoPip,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = MonochromeColors.Obsidian,
-                                checkedTrackColor = MonochromeColors.PureLight,
-                                uncheckedThumbColor = MonochromeColors.Silver,
-                                uncheckedTrackColor = MonochromeColors.Smoke
-                            )
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Default Audio-Only Mode", style = MaterialTheme.typography.titleMedium)
-                            Text("Start streams in Audio-Only saver mode", style = MaterialTheme.typography.labelSmall)
-                        }
-                        Switch(
-                            checked = state.startAudioOnly,
-                            onCheckedChange = onToggleStartAudioOnly,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = MonochromeColors.Obsidian,
-                                checkedTrackColor = MonochromeColors.PureLight,
-                                uncheckedThumbColor = MonochromeColors.Silver,
-                                uncheckedTrackColor = MonochromeColors.Smoke
-                            )
-                        )
-                    }
-                }
-            }
-
-            // Liquid Glass Edge Light Bending
-            FrostedGlassCard(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Glass Edge Refraction", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            text = "${(refractionDraft * 100).roundToInt()}%",
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                    }
-                    Slider(
-                        value = refractionDraft,
-                        onValueChange = { refractionDraft = it.coerceIn(0.4f, 1.4f) },
-                        onValueChangeFinished = { onSetRefractionLevel(refractionDraft) },
-                        valueRange = 0.4f..1.4f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = MonochromeColors.PureLight,
-                            activeTrackColor = MonochromeColors.PureLight,
-                            inactiveTrackColor = MonochromeColors.GlassFillMid
-                        )
-                    )
-                }
-            }
-
-            // Data Management
-            FrostedGlassCard(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text("Storage & History", style = MaterialTheme.typography.titleMedium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         MonochromeGlassPill(
-                            label = "Clear Watch History",
+                            label = if (confirmClearWatch) "Tap again to clear" else "Clear Watch History",
                             icon = Icons.Rounded.DeleteOutline,
-                            onClick = onClearHistory
+                            selected = confirmClearWatch,
+                            onClick = {
+                                if (confirmClearWatch) {
+                                    confirmClearWatch = false
+                                    onClearHistory()
+                                } else {
+                                    confirmClearWatch = true
+                                }
+                            }
                         )
                         MonochromeGlassPill(
-                            label = "Clear Search",
+                            label = if (confirmClearSearch) "Tap again to clear" else "Clear Search History",
                             icon = Icons.Rounded.DeleteOutline,
-                            onClick = onClearSearchHistory
+                            selected = confirmClearSearch,
+                            onClick = {
+                                if (confirmClearSearch) {
+                                    confirmClearSearch = false
+                                    onClearSearchHistory()
+                                } else {
+                                    confirmClearSearch = true
+                                }
+                            }
                         )
                     }
                 }
-            }
 
-            // App Credit
-            FrostedGlassCard(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                // 6. About
+                SettingsSection(
+                    icon = Icons.Rounded.Info,
+                    title = "PixcleTube",
+                    subtitle = "Version ${BuildConfig.VERSION_NAME} • Crafted by Aditya / Om"
                 ) {
-                    Text("PixcleTube", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        text = "Crafted by Aditya / Om",
-                        style = MaterialTheme.typography.bodyMedium
+                        text = "Built with Media3, RecSys v2 on-device personalization, and PlaybackGuardian self-healing stream recovery.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MonochromeColors.Silver
                     )
                 }
-            }
 
-            if (extraBottomPadding > 0.dp) {
-                Spacer(modifier = Modifier.height(extraBottomPadding))
+                if (extraBottomPadding > 0.dp) {
+                    Spacer(modifier = Modifier.height(extraBottomPadding))
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun SettingsSection(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MonochromeColors.PureLight,
+                modifier = Modifier.size(18.dp)
+            )
+            Column {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MonochromeColors.Silver
+                )
+            }
+        }
+
+        FrostedGlassCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                content = content
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsLabeledValue(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(text = label, style = MaterialTheme.typography.labelMedium, color = MonochromeColors.Silver)
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = MonochromeColors.PureLight
+        )
+    }
+}
+
+@Composable
+private fun SettingSliderRow(
+    label: String,
+    valueText: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        SettingsLabeledValue(label, valueText)
+        Slider(
+            value = value.coerceIn(valueRange.start, valueRange.endInclusive),
+            onValueChange = onValueChange,
+            onValueChangeFinished = onValueChangeFinished,
+            valueRange = valueRange,
+            colors = SliderDefaults.colors(
+                thumbColor = MonochromeColors.PureLight,
+                activeTrackColor = MonochromeColors.PureLight,
+                inactiveTrackColor = Color(0xFF282832)
+            )
+        )
+    }
+}
+
+@Composable
+private fun SettingsToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(text = title, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium))
+            Text(text = subtitle, style = MaterialTheme.typography.labelSmall, color = MonochromeColors.Silver)
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = MonochromeColors.Obsidian,
+                checkedTrackColor = MonochromeColors.PureLight,
+                uncheckedThumbColor = MonochromeColors.Silver,
+                uncheckedTrackColor = MonochromeColors.Smoke
+            )
+        )
     }
 }
 
@@ -492,9 +725,9 @@ private fun PixelIconPreview(option: AppIconOption, modifier: Modifier = Modifie
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(10.dp))
             .background(bgColor)
-            .border(1.dp, MonochromeColors.SpecularMid, RoundedCornerShape(12.dp)),
+            .border(0.8.dp, MonochromeColors.SpecularMid, RoundedCornerShape(10.dp)),
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {

@@ -16,6 +16,8 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,6 +27,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,6 +47,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -395,6 +399,7 @@ fun ExpandedPlayerScreen(
     var zoomHudLabel by remember { mutableStateOf<String?>(null) }
     var stageSize by remember { mutableStateOf(IntSize.Zero) }
     var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
+    var showLandscapeUpNext by remember { mutableStateOf(false) }
 
     // Landscape-only ambient colors sampled smoothly from active video frames
     var rawLeftGlow by remember { mutableStateOf(Color(0xFF1A1A20)) }
@@ -407,8 +412,8 @@ fun ExpandedPlayerScreen(
     val topGlowColor by animateColorAsState(targetValue = rawTopGlow, animationSpec = tween(680), label = "ambientTop")
     val bottomGlowColor by animateColorAsState(targetValue = rawBottomGlow, animationSpec = tween(680), label = "ambientBottom")
 
-    LaunchedEffect(state.isFullscreen, state.isPlaying, state.isAudioOnly, state.isInPipMode, ambientModeEnabled, playerViewRef) {
-        if (!state.isFullscreen || state.isAudioOnly || state.isInPipMode || !ambientModeEnabled) {
+    LaunchedEffect(state.isFullscreen, state.isPlaying, state.isAudioOnly, state.isInPipMode, ambientModeEnabled, showLandscapeUpNext, playerViewRef) {
+        if (!state.isFullscreen || state.isAudioOnly || state.isInPipMode || !ambientModeEnabled || showLandscapeUpNext) {
             return@LaunchedEffect
         }
         while (true) {
@@ -428,23 +433,30 @@ fun ExpandedPlayerScreen(
                     }
                 }
             }
-            delay(if (state.isPlaying) 360L else 900L)
+            delay(if (state.isPlaying) 750L else 1_200L)
         }
     }
 
     val latestPlaybackSpeed by rememberUpdatedState(state.playbackSpeed)
     val latestIsFullscreen by rememberUpdatedState(state.isFullscreen)
     val latestHold2xActive by rememberUpdatedState(isHold2xActive)
+    val latestShowLandscapeUpNext by rememberUpdatedState(showLandscapeUpNext)
+    val latestHasRelated by rememberUpdatedState(!state.activeVideo?.relatedVideos.isNullOrEmpty())
+
+    LaunchedEffect(state.isFullscreen, state.activeVideo?.url, state.offlineDownload?.videoUrl) {
+        if (!state.isFullscreen) showLandscapeUpNext = false
+    }
 
     LaunchedEffect(state.activeVideo?.url, state.offlineDownload?.videoUrl) {
         isFillScreenMode = false
         zoomScale = 1.0f
         zoomOffset = Offset.Zero
         zoomHudLabel = null
+        showLandscapeUpNext = false
     }
 
-    LaunchedEffect(showControls, state.isPlaying, isScrubbing, showUnifiedMenu) {
-        if (showControls && state.isPlaying && !isScrubbing && !showUnifiedMenu) {
+    LaunchedEffect(showControls, state.isPlaying, isScrubbing, showUnifiedMenu, showLandscapeUpNext) {
+        if (showControls && state.isPlaying && !isScrubbing && !showUnifiedMenu && !showLandscapeUpNext) {
             delay(3_500L)
             showControls = false
         }
@@ -550,7 +562,13 @@ fun ExpandedPlayerScreen(
                     .pointerInput(state.isInPipMode, skipSeconds) {
                         if (state.isInPipMode) return@pointerInput
                         detectTapGestures(
-                            onTap = { showControls = !showControls },
+                            onTap = {
+                                if (latestShowLandscapeUpNext) {
+                                    showLandscapeUpNext = false
+                                } else {
+                                    showControls = !showControls
+                                }
+                            },
                             onDoubleTap = { offset ->
                                 val width = size.width.toFloat().coerceAtLeast(1f)
                                 val frac = offset.x / width
@@ -651,10 +669,21 @@ fun ExpandedPlayerScreen(
 
                             if (!isPinchGesture && !latestHold2xActive && zoomScale <= 1.05f) {
                                 if (abs(totalDy) > abs(totalDx) * 1.4f) {
-                                    if (totalDy > 140f) {
-                                        if (latestIsFullscreen) onToggleFullscreen() else onMinimize()
-                                    } else if (totalDy < -140f && !latestIsFullscreen) {
-                                        onToggleFullscreen()
+                                    if (totalDy > 115f) {
+                                        if (latestIsFullscreen && latestShowLandscapeUpNext) {
+                                            showLandscapeUpNext = false
+                                        } else if (latestIsFullscreen) {
+                                            onToggleFullscreen()
+                                        } else {
+                                            onMinimize()
+                                        }
+                                    } else if (totalDy < -115f) {
+                                        if (latestIsFullscreen && latestHasRelated) {
+                                            showLandscapeUpNext = true
+                                            showControls = false
+                                        } else if (!latestIsFullscreen) {
+                                            onToggleFullscreen()
+                                        }
                                     }
                                 }
                             }
@@ -816,9 +845,9 @@ fun ExpandedPlayerScreen(
                     )
                 }
 
-                // Minimal HUD: Minimize + ONE unified Menu button + Play/Pause + Scrub bar + Fullscreen
+                // Minimal HUD: Minimize + ONE unified control button + Landscape Up Next hint
                 androidx.compose.animation.AnimatedVisibility(
-                    visible = showControls && !state.isInPipMode,
+                    visible = showControls && !state.isInPipMode && !showLandscapeUpNext,
                     enter = fadeIn(),
                     exit = fadeOut(),
                     modifier = Modifier.fillMaxSize()
@@ -827,6 +856,7 @@ fun ExpandedPlayerScreen(
                         state = state,
                         isScrubbing = isScrubbing,
                         scrubFraction = scrubPositionFraction,
+                        hasRelatedVideos = !state.activeVideo?.relatedVideos.isNullOrEmpty(),
                         onScrubStart = { fraction ->
                             isScrubbing = true
                             scrubPositionFraction = fraction
@@ -839,7 +869,31 @@ fun ExpandedPlayerScreen(
                         onMinimize = onMinimize,
                         onOpenUnifiedMenu = { showUnifiedMenu = true },
                         onTogglePlayPause = onTogglePlayPause,
-                        onToggleFullscreen = onToggleFullscreen
+                        onToggleFullscreen = onToggleFullscreen,
+                        onOpenLandscapeUpNext = {
+                            showLandscapeUpNext = true
+                            showControls = false
+                        }
+                    )
+                }
+
+                // YouTube-style Landscape Swipe-Up Recommended Videos Tray
+                val landscapeRelated = state.activeVideo?.relatedVideos.orEmpty()
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = state.isFullscreen && !state.isInPipMode && showLandscapeUpNext && landscapeRelated.isNotEmpty(),
+                    enter = slideInVertically { it } + fadeIn(tween(180)),
+                    exit = slideOutVertically { it } + fadeOut(tween(160)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter)
+                ) {
+                    LandscapeUpNextTray(
+                        videos = landscapeRelated,
+                        onPlayVideo = { url ->
+                            showLandscapeUpNext = false
+                            onPlayRelated(url)
+                        },
+                        onDismiss = { showLandscapeUpNext = false }
                     )
                 }
             }
@@ -1103,12 +1157,14 @@ private fun PlayerHudOverlay(
     state: PlayerUiState,
     isScrubbing: Boolean,
     scrubFraction: Float,
+    hasRelatedVideos: Boolean = false,
     onScrubStart: (Float) -> Unit,
     onScrubEnd: () -> Unit,
     onMinimize: () -> Unit,
     onOpenUnifiedMenu: () -> Unit,
     onTogglePlayPause: () -> Unit,
-    onToggleFullscreen: () -> Unit
+    onToggleFullscreen: () -> Unit,
+    onOpenLandscapeUpNext: () -> Unit = {}
 ) {
     Box(
         modifier = Modifier
@@ -1203,6 +1259,32 @@ private fun PlayerHudOverlay(
                         fontWeight = if (isLive) FontWeight.Bold else FontWeight.Normal
                     )
                 )
+                if (state.isFullscreen && hasRelatedVideos) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color(0x88141418))
+                            .border(0.7.dp, MonochromeColors.SpecularBright, RoundedCornerShape(50))
+                            .clickable(onClick = onOpenLandscapeUpNext)
+                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowUp,
+                            contentDescription = "More videos",
+                            tint = MonochromeColors.PureLight,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "More videos",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = MonochromeColors.PureLight,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        )
+                    }
+                }
                 IconButton(onClick = onToggleFullscreen) {
                     Icon(
                         imageVector = if (state.isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
@@ -1222,6 +1304,145 @@ private fun PlayerHudOverlay(
                 ),
                 modifier = Modifier.height(26.dp)
             )
+        }
+    }
+}
+
+@Composable
+private fun LandscapeUpNextTray(
+    videos: List<VideoItem>,
+    onPlayVideo: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var dragSum by remember { mutableFloatStateOf(0f) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color.Transparent, Color(0xCC060609), Color(0xF0060609))
+                )
+            )
+            .pointerInput(Unit) {
+                detectVerticalDragGestures(
+                    onDragEnd = {
+                        if (dragSum > 70f) onDismiss()
+                        dragSum = 0f
+                    },
+                    onDragCancel = { dragSum = 0f },
+                    onVerticalDrag = { _, dragAmount ->
+                        dragSum = (dragSum + dragAmount).coerceAtLeast(0f)
+                    }
+                )
+            }
+            .padding(top = 18.dp, bottom = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        // Drag handle pill + header
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .width(42.dp)
+                .height(4.dp)
+                .clip(RoundedCornerShape(50))
+                .background(Color(0x88FFFFFF))
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "More videos",
+                style = MaterialTheme.typography.titleMedium.copy(
+                    color = MonochromeColors.PureLight,
+                    fontWeight = FontWeight.Bold
+                )
+            )
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0x44FFFFFF))
+                    .clickable(onClick = onDismiss)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = "Hide",
+                    tint = MonochromeColors.PureLight,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "Hide",
+                    style = MaterialTheme.typography.labelSmall.copy(color = MonochromeColors.PureLight)
+                )
+            }
+        }
+
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            items(videos.take(20), key = { "land_rec_${it.url}" }) { video ->
+                Column(
+                    modifier = Modifier
+                        .width(192.dp)
+                        .clickable { onPlayVideo(video.url) }
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(16f / 9f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF141418))
+                            .border(0.7.dp, Color(0x33FFFFFF), RoundedCornerShape(10.dp))
+                    ) {
+                        AsyncImage(
+                            model = video.thumbnailUrl,
+                            contentDescription = video.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        val badge = if (video.isLive) "LIVE" else Formatters.formatDuration(video.durationSeconds)
+                        Text(
+                            text = badge,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = MonochromeColors.PureLight,
+                                fontWeight = if (video.isLive) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(6.dp)
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(if (video.isLive) Color(0xE6CC1818) else Color(0xCC000000))
+                                .padding(horizontal = 5.dp, vertical = 2.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = video.title,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            color = MonochromeColors.PureLight,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = video.channelName,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MonochromeColors.Silver,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
     }
 }

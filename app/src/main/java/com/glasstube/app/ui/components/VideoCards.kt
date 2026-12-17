@@ -79,7 +79,7 @@ fun VideoFeedCard(
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 2.dp)
                 .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(12.dp))
                 .background(MonochromeColors.Graphite)
         ) {
             AsyncImage(
@@ -89,16 +89,24 @@ fun VideoFeedCard(
                 modifier = Modifier.fillMaxSize()
             )
             val badgeText = if (video.isLive) "LIVE" else Formatters.formatDuration(video.durationSeconds)
-            Box(
+            Row(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(8.dp)
-                    .background(Color(0xCC000000), RoundedCornerShape(6.dp))
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                    .background(
+                        color = if (video.isLive) Color(0xE6CC1818) else Color(0xCC000000),
+                        shape = RoundedCornerShape(6.dp)
+                    )
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
                     text = badgeText,
-                    style = MaterialTheme.typography.labelSmall.copy(color = MonochromeColors.PureLight)
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        color = MonochromeColors.PureLight,
+                        fontWeight = if (video.isLive) FontWeight.Bold else FontWeight.Medium
+                    )
                 )
             }
         }
@@ -332,8 +340,8 @@ fun LoadingGlassSkeleton(modifier: Modifier = Modifier) {
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 2.dp)
                 .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(14.dp))
-                .background(MonochromeColors.GlassFillLow)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color(0xFF121216))
         )
         Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
             Box(

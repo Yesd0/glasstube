@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -59,6 +60,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -78,6 +80,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -90,6 +93,7 @@ import coil3.compose.AsyncImage
 import com.glasstube.app.GlassTubeApplication
 import com.glasstube.app.data.account.AccountSession
 import com.glasstube.app.data.extractor.VideoItem
+import com.glasstube.app.data.local.GlassPreset
 import com.glasstube.app.shorts.ShortsScreen
 import com.glasstube.app.player.PlaybackService
 import com.glasstube.app.tv.PixcleTubeTvRoot
@@ -111,7 +115,9 @@ import com.glasstube.app.ui.screens.VideoCommentsPanel
 import com.glasstube.app.ui.screens.YouTubeSignInSheet
 import com.glasstube.app.ui.theme.AmbientMonochromeBackdrop
 import com.glasstube.app.ui.theme.ClearGlassCircleButton
+import com.glasstube.app.ui.theme.GlassConfig
 import com.glasstube.app.ui.theme.GlassTubeTheme
+import com.glasstube.app.ui.theme.LocalGlassConfig
 import com.glasstube.app.ui.theme.MonochromeColors
 import com.glasstube.app.ui.theme.liquidGlassOverlay
 import dev.chrisbanes.haze.HazeState
@@ -271,14 +277,31 @@ private fun GlassTubeRoot(
     val mediaController by viewModel.playerManager.controllerFlow.collectAsState()
 
     val hazeState = rememberHazeState()
+    val searchHazeState = rememberHazeState()
     val homeListState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
     val view = LocalView.current
+    val density = LocalDensity.current
+    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
     var showStartupSplash by rememberSaveable { mutableStateOf(true) }
+
+    val glassConfig = remember(
+        appSettings.glassPresetId,
+        appSettings.frostedBlurDp,
+        appSettings.glassOpacity,
+        appSettings.edgeRefractionLevel
+    ) {
+        GlassConfig(
+            frostedBlurDp = appSettings.frostedBlurDp,
+            opacity = appSettings.glassOpacity,
+            refractionLevel = appSettings.edgeRefractionLevel,
+            isMinimal = appSettings.glassPresetId == GlassPreset.MINIMAL.id
+        )
+    }
 
     LaunchedEffect(Unit) {
         if (showStartupSplash) {
-            delay(1_850L)
+            delay(1_150L)
             showStartupSplash = false
         }
     }
@@ -324,6 +347,7 @@ private fun GlassTubeRoot(
         }
     }
 
+    CompositionLocalProvider(LocalGlassConfig provides glassConfig) {
     Box(modifier = Modifier.fillMaxSize()) {
         // Backdrop + active tab content captured cleanly by Haze for clear refractive overlays
         Box(
@@ -333,8 +357,8 @@ private fun GlassTubeRoot(
         ) {
             AmbientMonochromeBackdrop()
 
-            val topPad = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 66.dp
-            val bottomPad = if (playerState.hasActiveSession) 176.dp else 104.dp
+            val topPad = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 62.dp
+            val bottomPad = if (playerState.hasActiveSession) 168.dp else 94.dp
 
             when (selectedTab) {
                 AppTab.HOME -> {
@@ -453,52 +477,28 @@ private fun GlassTubeRoot(
             }
         }
 
-        // Floating Liquid Glass Bottom Nav Pill (root tabs only)
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-        ) {
-            LiquidGlassBottomBar(
-                selectedTab = selectedTab,
-                hazeState = hazeState,
-                refractionMultiplier = appSettings.edgeRefractionLevel,
-                onSelectTab = { tappedTab ->
-                    if (tappedTab == AppTab.HOME && selectedTab == AppTab.HOME) {
-                        val atTop = homeListState.firstVisibleItemIndex == 0 &&
-                            homeListState.firstVisibleItemScrollOffset < 24
-                        if (!atTop) {
-                            coroutineScope.launch {
-                                homeListState.animateScrollToItem(0)
-                            }
-                        } else {
-                            viewModel.refreshHome()
-                        }
-                    } else {
-                        viewModel.selectTab(tappedTab)
-                    }
-                }
-            )
-        }
-
-        val miniPlayerExtraBottom = if (playerState.hasActiveSession && !playerState.isExpanded) 84.dp else 0.dp
-        val isOverlayAboveBottomBar = searchState.isOpen ||
-            accountState.isOpen ||
+        val isFullModalOpen = accountState.isOpen ||
             activePlaylist != null ||
             isSettingsOpen ||
             channelState.isOpen
+        val showBottomNavBar = !isFullModalOpen &&
+            !accountState.isYouTubeSignInOpen &&
+            !(searchState.isOpen && isImeVisible)
+        val hasMiniPlayer = playerState.hasActiveSession && !playerState.isExpanded
+        val miniPlayerExtraBottom = if (hasMiniPlayer) 82.dp else 0.dp
+        val searchBottomPadding = (if (showBottomNavBar) 82.dp else 0.dp) + miniPlayerExtraBottom
         val miniPlayerBottomOffset by animateDpAsState(
-            targetValue = if (isOverlayAboveBottomBar) 12.dp else 90.dp,
-            animationSpec = tween(durationMillis = 220),
+            targetValue = if (showBottomNavBar) 88.dp else 12.dp,
+            animationSpec = tween(durationMillis = 200),
             label = "miniPlayerBottomOffset"
         )
+        val activeChromeHazeState = if (searchState.isOpen) searchHazeState else hazeState
 
-        // Search Page Overlay
+        // Search Page Overlay (feeds searchHazeState so the glass bottom bar & mini-player blur real search results)
         AnimatedVisibility(
             visible = searchState.isOpen,
-            enter = fadeIn(),
-            exit = fadeOut()
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(160))
         ) {
             SearchScreen(
                 state = searchState,
@@ -518,8 +518,41 @@ private fun GlassTubeRoot(
                 onChannelClick = viewModel::openChannel,
                 onLoadMore = viewModel::loadMoreSearch,
                 onClose = viewModel::closeSearch,
-                extraBottomPadding = miniPlayerExtraBottom,
+                extraBottomPadding = searchBottomPadding,
+                hazeSourceState = searchHazeState,
                 onSaveToPlaylist = viewModel::openSaveToPlaylist
+            )
+        }
+
+        // Floating Glass Bottom Navigation Bar — visible on Home, Shorts, Subs, You AND Search results
+        AnimatedVisibility(
+            visible = showBottomNavBar,
+            enter = slideInVertically { it / 2 } + fadeIn(tween(180)),
+            exit = slideOutVertically { it / 2 } + fadeOut(tween(150)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            LiquidGlassBottomBar(
+                selectedTab = selectedTab,
+                hazeState = activeChromeHazeState,
+                refractionMultiplier = appSettings.edgeRefractionLevel,
+                onSelectTab = { tappedTab ->
+                    if (tappedTab == AppTab.HOME && selectedTab == AppTab.HOME && !searchState.isOpen) {
+                        val atTop = homeListState.firstVisibleItemIndex == 0 &&
+                            homeListState.firstVisibleItemScrollOffset < 24
+                        if (!atTop) {
+                            coroutineScope.launch {
+                                homeListState.animateScrollToItem(0)
+                            }
+                        } else {
+                            viewModel.refreshHome()
+                        }
+                    } else {
+                        viewModel.selectTab(tappedTab)
+                    }
+                }
             )
         }
 
@@ -593,6 +626,10 @@ private fun GlassTubeRoot(
                 onSelectSkipSeconds = viewModel::setSkipSeconds,
                 onToggleAutoPip = viewModel::setAutoPip,
                 onToggleStartAudioOnly = viewModel::setStartAudioOnly,
+                onToggleAmbientMode = viewModel::setAmbientModeEnabled,
+                onApplyGlassPreset = viewModel::applyGlassPreset,
+                onSetFrostedBlurDp = viewModel::setFrostedBlurDp,
+                onSetGlassOpacity = viewModel::setGlassOpacity,
                 onSetRefractionLevel = viewModel::setEdgeRefractionLevel,
                 onClearHistory = viewModel::clearHistory,
                 onClearSearchHistory = viewModel::clearSearchHistory,
@@ -638,7 +675,7 @@ private fun GlassTubeRoot(
         ) {
             MiniPlayerCapsule(
                 state = playerState,
-                hazeState = hazeState,
+                hazeState = activeChromeHazeState,
                 onExpand = { viewModel.playerManager.setExpanded(true) },
                 onTogglePlayPause = viewModel.playerManager::togglePlayPause,
                 onClose = viewModel.playerManager::stopAndClose
@@ -773,6 +810,7 @@ private fun GlassTubeRoot(
                 onDismiss = { showStartupSplash = false }
             )
         }
+    }
     }
 }
 
