@@ -17,12 +17,19 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
@@ -50,12 +57,24 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.PeopleOutline
+import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Subscriptions
+import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -73,7 +92,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -99,6 +120,9 @@ import com.glasstube.app.player.PlaybackService
 import com.glasstube.app.tv.PixcleTubeTvRoot
 import com.glasstube.app.ui.AppTab
 import com.glasstube.app.ui.MainViewModel
+import com.glasstube.app.ui.components.ConceptMotion
+import com.glasstube.app.ui.components.NotchedBottomNavBarShape
+import com.glasstube.app.ui.components.PixcleTubeBrandLogo
 import com.glasstube.app.ui.screens.AccountSheet
 import com.glasstube.app.ui.screens.ChannelSheet
 import com.glasstube.app.ui.screens.CreatePlaylistDialog
@@ -284,6 +308,7 @@ private fun GlassTubeRoot(
     val density = LocalDensity.current
     val isImeVisible = WindowInsets.ime.getBottom(density) > 0
     var showStartupSplash by rememberSaveable { mutableStateOf(true) }
+    var showQuickAddSheet by remember { mutableStateOf(false) }
 
     val glassConfig = remember(
         appSettings.glassPresetId,
@@ -325,7 +350,8 @@ private fun GlassTubeRoot(
     }
 
     BackHandler(
-        enabled = channelState.isOpen ||
+        enabled = showQuickAddSheet ||
+            channelState.isOpen ||
             playerState.isExpanded ||
             searchState.isOpen ||
             accountState.isOpen ||
@@ -335,6 +361,7 @@ private fun GlassTubeRoot(
             activePlaylist != null
     ) {
         when {
+            showQuickAddSheet -> showQuickAddSheet = false
             accountState.isYouTubeSignInOpen -> viewModel.closeYouTubeSignIn()
             shortCommentsUrl != null -> viewModel.closeShortComments()
             playerState.isFullscreen -> viewModel.playerManager.setFullscreen(false)
@@ -357,18 +384,31 @@ private fun GlassTubeRoot(
         ) {
             AmbientMonochromeBackdrop()
 
-            val topPad = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 62.dp
-            val bottomPad = if (playerState.hasActiveSession) 168.dp else 94.dp
+            val statusTopPad = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+            val hasMiniPlayer = playerState.hasActiveSession && !playerState.isExpanded
+            val bottomPad = if (hasMiniPlayer) 168.dp else 104.dp
+            val activeAvatar = if (accountState.youtubeAccount.isConnected && accountState.youtubeAccount.avatarUrl.isNotBlank()) {
+                accountState.youtubeAccount.avatarUrl
+            } else {
+                accountState.session.avatarUrl
+            }
+            val activeInitial = (accountState.session.displayName.ifBlank { accountState.session.username })
+                .firstOrNull()?.uppercaseChar()?.toString() ?: "P"
 
             when (selectedTab) {
                 AppTab.HOME -> {
                     HomeScreen(
                         state = homeState,
                         shortsShelf = shortsState.items,
-                        topContentPadding = topPad,
+                        topContentPadding = statusTopPad,
                         bottomContentPadding = bottomPad,
                         onSelectFilter = viewModel::selectHomeFilter,
                         onOpenSearch = viewModel::openSearch,
+                        onOpenAccount = viewModel::openAccountSheet,
+                        onOpenNotifications = { viewModel.selectTab(AppTab.SUBSCRIPTIONS) },
+                        onOpenShortsTab = { viewModel.selectTab(AppTab.SHORTS) },
+                        userAvatarUrl = activeAvatar,
+                        userInitial = activeInitial,
                         onRefresh = viewModel::refreshHome,
                         onLoadMore = viewModel::loadMoreHome,
                         onVideoClick = viewModel::playVideo,
@@ -402,7 +442,9 @@ private fun GlassTubeRoot(
                         onToggleLike = viewModel::toggleLikeVideo,
                         onOpenChannel = viewModel::openChannel,
                         onOpenComments = viewModel::openShortComments,
-                        onSaveToPlaylist = viewModel::openSaveToPlaylist
+                        onSaveToPlaylist = viewModel::openSaveToPlaylist,
+                        onBack = { viewModel.selectTab(AppTab.HOME) },
+                        onOpenSearch = viewModel::openSearch
                     )
                 }
 
@@ -410,11 +452,15 @@ private fun GlassTubeRoot(
                     SubscriptionsScreen(
                         subscriptions = subscriptions,
                         feedState = subsFeedState,
-                        topContentPadding = topPad,
+                        topContentPadding = statusTopPad,
                         bottomContentPadding = bottomPad,
+                        userAvatarUrl = activeAvatar,
+                        onBack = { viewModel.selectTab(AppTab.HOME) },
+                        onOpenAccount = viewModel::openAccountSheet,
                         onRefresh = { viewModel.refreshSubscriptionsFeed() },
                         onVideoClick = viewModel::playVideo,
                         onChannelClick = viewModel::openChannel,
+                        onToggleSubscribe = viewModel::toggleSubscription,
                         onSaveToPlaylist = viewModel::openSaveToPlaylist
                     )
                 }
@@ -428,7 +474,7 @@ private fun GlassTubeRoot(
                         playlists = playlists,
                         playlistItems = playlistItems,
                         exportStatusMessage = downloadExportStatus,
-                        topContentPadding = topPad,
+                        topContentPadding = statusTopPad + 8.dp,
                         bottomContentPadding = bottomPad,
                         onOpenAccount = viewModel::openAccountSheet,
                         onOpenYourChannel = viewModel::openYourChannel,
@@ -446,53 +492,14 @@ private fun GlassTubeRoot(
             }
         }
 
-        // Top floating clear liquid-glass corner circles (Account Profile + Search; no top bar)
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 10.dp)
-        ) {
-            AccountCircleButton(
-                session = accountState.session,
-                hazeState = hazeState,
-                refractionMultiplier = appSettings.edgeRefractionLevel,
-                onClick = viewModel::openAccountSheet,
-                modifier = Modifier.align(Alignment.CenterStart)
-            )
-
-            ClearGlassCircleButton(
-                hazeState = hazeState,
-                refractionMultiplier = appSettings.edgeRefractionLevel,
-                onClick = viewModel::openSearch,
-                modifier = Modifier.align(Alignment.CenterEnd)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Search,
-                    contentDescription = "Search",
-                    tint = MonochromeColors.PureLight,
-                    modifier = Modifier.size(21.dp)
-                )
-            }
-        }
-
-        val isFullModalOpen = accountState.isOpen ||
-            activePlaylist != null ||
-            isSettingsOpen ||
-            channelState.isOpen
-        val showBottomNavBar = !isFullModalOpen &&
-            !accountState.isYouTubeSignInOpen &&
-            !(searchState.isOpen && isImeVisible)
+        val isFullModalOpen = isSettingsOpen || accountState.isOpen || activePlaylist != null
+        val showBottomDock = !accountState.isYouTubeSignInOpen &&
+            !playerState.isExpanded &&
+            !(searchState.isOpen && isImeVisible) &&
+            !isFullModalOpen
         val hasMiniPlayer = playerState.hasActiveSession && !playerState.isExpanded
-        val miniPlayerExtraBottom = if (hasMiniPlayer) 82.dp else 0.dp
-        val searchBottomPadding = (if (showBottomNavBar) 82.dp else 0.dp) + miniPlayerExtraBottom
-        val miniPlayerBottomOffset by animateDpAsState(
-            targetValue = if (showBottomNavBar) 88.dp else 12.dp,
-            animationSpec = tween(durationMillis = 200),
-            label = "miniPlayerBottomOffset"
-        )
-        val activeChromeHazeState = if (searchState.isOpen) searchHazeState else hazeState
+        val miniPlayerExtraBottom = if (hasMiniPlayer) 86.dp else 0.dp
+        val searchBottomPadding = (if (showBottomDock) 92.dp else 0.dp) + miniPlayerExtraBottom
 
         // Search Page Overlay (feeds searchHazeState so the glass bottom bar & mini-player blur real search results)
         AnimatedVisibility(
@@ -524,35 +531,113 @@ private fun GlassTubeRoot(
             )
         }
 
-        // Floating Glass Bottom Navigation Bar — visible on Home, Shorts, Subs, You AND Search results
+        // Unified Quick-Action Sheet triggered by center red "+" FAB
         AnimatedVisibility(
-            visible = showBottomNavBar,
-            enter = slideInVertically { it / 2 } + fadeIn(tween(180)),
-            exit = slideOutVertically { it / 2 } + fadeOut(tween(150)),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
+            visible = showQuickAddSheet,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(150))
         ) {
-            LiquidGlassBottomBar(
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xA6000000))
+                    .clickable { showQuickAddSheet = false },
+                contentAlignment = Alignment.BottomCenter
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 96.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(MonochromeColors.Graphite)
+                        .border(0.8.dp, MonochromeColors.BorderHairline, RoundedCornerShape(22.dp))
+                        .clickable(enabled = false, onClick = {})
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Quick Actions",
+                        style = MaterialTheme.typography.labelLarge.copy(color = MonochromeColors.Silver),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                    QuickActionRow(
+                        icon = Icons.Rounded.PlayArrow,
+                        label = "Watch Shorts",
+                        onClick = {
+                            showQuickAddSheet = false
+                            viewModel.selectTab(AppTab.SHORTS)
+                        }
+                    )
+                    QuickActionRow(
+                        icon = Icons.Rounded.PlaylistAdd,
+                        label = "Create Playlist",
+                        onClick = {
+                            showQuickAddSheet = false
+                            viewModel.openCreatePlaylist()
+                        }
+                    )
+                    QuickActionRow(
+                        icon = Icons.Rounded.Search,
+                        label = "Explore & Search",
+                        onClick = {
+                            showQuickAddSheet = false
+                            viewModel.openSearch()
+                        }
+                    )
+                    QuickActionRow(
+                        icon = Icons.Rounded.Tv,
+                        label = "Your Channel",
+                        onClick = {
+                            showQuickAddSheet = false
+                            viewModel.openYourChannel()
+                        }
+                    )
+                }
+            }
+        }
+
+        // Signature Dribbble Unified Docked Notched Bottom Bar ↔ Expanding Mini-Player Dock
+        AnimatedVisibility(
+            visible = showBottomDock,
+            enter = slideInVertically { it } + fadeIn(tween(200)),
+            exit = slideOutVertically { it } + fadeOut(tween(170)),
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
+            ConceptUnifiedBottomDock(
                 selectedTab = selectedTab,
-                hazeState = activeChromeHazeState,
-                refractionMultiplier = appSettings.edgeRefractionLevel,
-                onSelectTab = { tappedTab ->
-                    if (tappedTab == AppTab.HOME && selectedTab == AppTab.HOME && !searchState.isOpen) {
+                isExploreOpen = searchState.isOpen,
+                hasMiniPlayer = hasMiniPlayer,
+                playerState = playerState,
+                hazeState = if (searchState.isOpen) searchHazeState else hazeState,
+                isQuickAddOpen = showQuickAddSheet,
+                onSelectHome = {
+                    showQuickAddSheet = false
+                    if (selectedTab == AppTab.HOME && !searchState.isOpen && !channelState.isOpen) {
                         val atTop = homeListState.firstVisibleItemIndex == 0 &&
                             homeListState.firstVisibleItemScrollOffset < 24
-                        if (!atTop) {
-                            coroutineScope.launch {
-                                homeListState.animateScrollToItem(0)
-                            }
-                        } else {
-                            viewModel.refreshHome()
-                        }
+                        if (!atTop) coroutineScope.launch { homeListState.animateScrollToItem(0) }
+                        else viewModel.refreshHome()
                     } else {
-                        viewModel.selectTab(tappedTab)
+                        viewModel.selectTab(AppTab.HOME)
                     }
-                }
+                },
+                onSelectExplore = {
+                    showQuickAddSheet = false
+                    viewModel.openSearch()
+                },
+                onClickFab = { showQuickAddSheet = !showQuickAddSheet },
+                onSelectChannels = {
+                    showQuickAddSheet = false
+                    viewModel.selectTab(AppTab.SUBSCRIPTIONS)
+                },
+                onSelectLibrary = {
+                    showQuickAddSheet = false
+                    viewModel.selectTab(AppTab.LIBRARY)
+                },
+                onExpandPlayer = { viewModel.playerManager.setExpanded(true) },
+                onTogglePlayPause = viewModel.playerManager::togglePlayPause,
+                onClosePlayer = viewModel.playerManager::stopAndClose
             )
         }
 
@@ -662,20 +747,20 @@ private fun GlassTubeRoot(
             )
         }
 
-        // Global Floating Liquid Glass Mini-Player — visible across Home, Search, Profile, Account, Channel, Playlists & Settings
+        // Global Mini-Player fallback when a full modal (Settings / Accounts / Playlist) hides the main dock
         AnimatedVisibility(
-            visible = playerState.hasActiveSession && !playerState.isExpanded && !accountState.isYouTubeSignInOpen,
+            visible = hasMiniPlayer && isFullModalOpen && !accountState.isYouTubeSignInOpen,
             enter = slideInVertically { it } + fadeIn(),
             exit = slideOutVertically { it } + fadeOut(),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
                 .imePadding()
-                .padding(start = 16.dp, end = 16.dp, bottom = miniPlayerBottomOffset)
+                .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
             MiniPlayerCapsule(
                 state = playerState,
-                hazeState = activeChromeHazeState,
+                hazeState = hazeState,
                 onExpand = { viewModel.playerManager.setExpanded(true) },
                 onTogglePlayPause = viewModel.playerManager::togglePlayPause,
                 onClose = viewModel.playerManager::stopAndClose
@@ -720,6 +805,7 @@ private fun GlassTubeRoot(
                 onToggleLike = viewModel::toggleLikeVideo,
                 onToggleLiveChat = viewModel::setLiveChatExpanded,
                 onSwitchLiveChatMode = viewModel::switchLiveChatMode,
+                onSendLiveChatMessage = viewModel::sendLiveChatMessage,
                 onToggleComments = viewModel::setCommentsExpanded,
                 onPostComment = viewModel::postComment,
                 onRequireSignIn = viewModel::openYouTubeSignIn,
@@ -971,91 +1057,220 @@ private fun AccountCircleButton(
 }
 
 @Composable
-private fun LiquidGlassBottomBar(
-    selectedTab: AppTab,
-    hazeState: HazeState,
-    refractionMultiplier: Float,
-    onSelectTab: (AppTab) -> Unit,
-    modifier: Modifier = Modifier
+private fun QuickActionRow(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit
 ) {
     Row(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
-            .liquidGlassOverlay(
-                hazeState = hazeState,
-                shape = RoundedCornerShape(30.dp),
-                edgeRefractionWidth = 22.dp,
-                refractionMultiplier = refractionMultiplier
-            )
-            .padding(5.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        BottomTabItem(
-            tab = AppTab.HOME,
-            icon = Icons.Rounded.Home,
-            selected = selectedTab == AppTab.HOME,
-            onClick = { onSelectTab(AppTab.HOME) },
-            modifier = Modifier.weight(1f)
-        )
-        BottomTabItem(
-            tab = AppTab.SHORTS,
-            icon = Icons.Rounded.PlayCircle,
-            selected = selectedTab == AppTab.SHORTS,
-            onClick = { onSelectTab(AppTab.SHORTS) },
-            modifier = Modifier.weight(1f)
-        )
-        BottomTabItem(
-            tab = AppTab.SUBSCRIPTIONS,
-            icon = Icons.Rounded.Subscriptions,
-            selected = selectedTab == AppTab.SUBSCRIPTIONS,
-            onClick = { onSelectTab(AppTab.SUBSCRIPTIONS) },
-            modifier = Modifier.weight(1f)
-        )
-        BottomTabItem(
-            tab = AppTab.LIBRARY,
-            icon = Icons.Rounded.AccountCircle,
-            selected = selectedTab == AppTab.LIBRARY,
-            onClick = { onSelectTab(AppTab.LIBRARY) },
-            modifier = Modifier.weight(1f)
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(MonochromeColors.Smoke),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MonochromeColors.PureLight,
+                modifier = Modifier.size(19.dp)
+            )
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleSmall.copy(color = MonochromeColors.PureLight)
         )
     }
 }
 
 @Composable
-private fun BottomTabItem(
-    tab: AppTab,
+private fun ConceptUnifiedBottomDock(
+    selectedTab: AppTab,
+    isExploreOpen: Boolean,
+    hasMiniPlayer: Boolean,
+    playerState: com.glasstube.app.player.PlayerUiState,
+    hazeState: HazeState,
+    isQuickAddOpen: Boolean,
+    onSelectHome: () -> Unit,
+    onSelectExplore: () -> Unit,
+    onClickFab: () -> Unit,
+    onSelectChannels: () -> Unit,
+    onSelectLibrary: () -> Unit,
+    onExpandPlayer: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onClosePlayer: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val notchFraction by animateFloatAsState(
+        targetValue = if (hasMiniPlayer) 0f else 1f,
+        animationSpec = ConceptMotion.snappySpring(),
+        label = "notchFraction"
+    )
+    val fabRotation by animateFloatAsState(
+        targetValue = if (isQuickAddOpen) 45f else 0f,
+        animationSpec = ConceptMotion.bouncySpring(),
+        label = "fabRotate"
+    )
+    val dockShape = NotchedBottomNavBarShape(
+        topCornerRadius = 26.dp,
+        fabRadius = 28.dp,
+        notchPadding = 8.dp,
+        notchFraction = notchFraction
+    )
+
+    Box(modifier = modifier.fillMaxWidth()) {
+        // Unified #242424 rounded-top bar that expands smoothly upward to house the Mini-Player
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 24.dp)
+                .clip(dockShape)
+                .background(MonochromeColors.Graphite)
+                .animateContentSize(animationSpec = ConceptMotion.snappySpring())
+                .navigationBarsPadding()
+        ) {
+            AnimatedVisibility(
+                visible = hasMiniPlayer,
+                enter = expandVertically(ConceptMotion.snappySpring()) + fadeIn(tween(180)),
+                exit = shrinkVertically(ConceptMotion.snappySpring()) + fadeOut(tween(140))
+            ) {
+                MiniPlayerCapsule(
+                    state = playerState,
+                    hazeState = hazeState,
+                    onExpand = onExpandPlayer,
+                    onTogglePlayPause = onTogglePlayPause,
+                    onClose = onClosePlayer,
+                    dockedMode = true
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(64.dp)
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceAround
+            ) {
+                ConceptNavItem(
+                    label = "Home",
+                    icon = if (selectedTab == AppTab.HOME && !isExploreOpen) Icons.Rounded.Home else Icons.Outlined.Home,
+                    selected = selectedTab == AppTab.HOME && !isExploreOpen,
+                    onClick = onSelectHome,
+                    modifier = Modifier.weight(1f)
+                )
+                ConceptNavItem(
+                    label = "Explore",
+                    icon = if (isExploreOpen) Icons.Rounded.Explore else Icons.Outlined.Explore,
+                    selected = isExploreOpen,
+                    onClick = onSelectExplore,
+                    modifier = Modifier.weight(1f)
+                )
+
+                // Center space only while red "+" FAB sits in the concave U-notch
+                val centerGap by animateDpAsState(
+                    targetValue = if (hasMiniPlayer) 0.dp else 68.dp,
+                    animationSpec = ConceptMotion.snappySpring(),
+                    label = "fabSpacer"
+                )
+                Spacer(modifier = Modifier.width(centerGap))
+
+                ConceptNavItem(
+                    label = "Channels",
+                    icon = if (selectedTab == AppTab.SUBSCRIPTIONS && !isExploreOpen) Icons.Rounded.People else Icons.Outlined.PeopleOutline,
+                    selected = selectedTab == AppTab.SUBSCRIPTIONS && !isExploreOpen,
+                    onClick = onSelectChannels,
+                    modifier = Modifier.weight(1f)
+                )
+                ConceptNavItem(
+                    label = "Library",
+                    icon = if (selectedTab == AppTab.LIBRARY && !isExploreOpen) Icons.Rounded.VideoLibrary else Icons.Outlined.VideoLibrary,
+                    selected = selectedTab == AppTab.LIBRARY && !isExploreOpen,
+                    onClick = onSelectLibrary,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        // Centered Red "+" FAB cradled smoothly inside the concave U-notch
+        AnimatedVisibility(
+            visible = !hasMiniPlayer,
+            enter = scaleIn(ConceptMotion.bouncySpring()) + fadeIn(tween(150)),
+            exit = scaleOut(tween(140)) + fadeOut(tween(120)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 0.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .shadow(
+                        elevation = 10.dp,
+                        shape = CircleShape,
+                        ambientColor = MonochromeColors.LiveAccent,
+                        spotColor = MonochromeColors.LiveAccent
+                    )
+                    .clip(CircleShape)
+                    .background(MonochromeColors.LiveAccent)
+                    .clickable(onClick = onClickFab),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = "Quick actions",
+                    tint = Color.White,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .rotate(fabRotation)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConceptNavItem(
+    label: String,
     icon: ImageVector,
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val bg = if (selected) MonochromeColors.PureLight else Color.Transparent
-    val fg = if (selected) MonochromeColors.Obsidian else MonochromeColors.PureLight
-
-    Row(
+    val tint by animateColorAsState(
+        targetValue = if (selected) MonochromeColors.PureLight else MonochromeColors.Silver,
+        animationSpec = tween(180),
+        label = "navTint"
+    )
+    Column(
         modifier = modifier
-            .clip(RoundedCornerShape(24.dp))
-            .background(bg)
+            .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
-            .padding(vertical = 10.dp, horizontal = 4.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
+            .padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         Icon(
             imageVector = icon,
-            contentDescription = tab.label,
-            tint = fg,
-            modifier = Modifier.size(17.dp)
+            contentDescription = label,
+            tint = tint,
+            modifier = Modifier.size(23.dp)
         )
-        Spacer(modifier = Modifier.width(4.dp))
         Text(
-            text = tab.label,
+            text = label,
             maxLines = 1,
             softWrap = false,
-            style = MaterialTheme.typography.labelMedium.copy(
-                fontSize = 11.sp,
-                color = fg,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 10.5.sp,
+                color = tint,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
             )
         )

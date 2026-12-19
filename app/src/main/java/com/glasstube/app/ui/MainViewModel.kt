@@ -133,11 +133,13 @@ data class LiveChatUiState(
     val videoUrl: String = "",
     val isAvailable: Boolean = false,
     val isLoading: Boolean = false,
+    val isSending: Boolean = false,
     val isExpanded: Boolean = false,
     val isReplay: Boolean = false,
     val selectedMode: LiveChatMode = LiveChatMode.TOP_CHAT,
     val messages: List<LiveChatMessage> = emptyList(),
     val nextContinuation: String? = null,
+    val sendParams: String? = null,
     val topChatContinuation: String? = null,
     val liveChatContinuation: String? = null,
     val statusMessage: String? = null
@@ -1560,12 +1562,57 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         isReplay = page.isReplay,
                         messages = (current.messages + fresh).takeLast(250),
                         nextContinuation = page.continuation,
+                        sendParams = page.sendParams ?: current.sendParams,
                         topChatContinuation = page.topChatContinuation ?: current.topChatContinuation,
                         liveChatContinuation = page.liveChatContinuation ?: current.liveChatContinuation
                     )
                 }
                 if (continuation.isNullOrBlank()) break
                 delay(page.timeoutMs)
+            }
+        }
+    }
+
+    fun sendLiveChatMessage(text: String) {
+        val trimmed = text.trim()
+        if (trimmed.isBlank()) return
+        if (!youtubeWebRepository.hasValidAuthCookies()) {
+            openYouTubeSignIn()
+            return
+        }
+        val state = _liveChatState.value
+        val videoUrl = state.videoUrl.ifBlank { return }
+        viewModelScope.launch {
+            _liveChatState.update { it.copy(isSending = true, statusMessage = null) }
+            when (val res = youtubeWebRepository.sendLiveChatMessage(
+                videoUrl = videoUrl,
+                messageText = trimmed,
+                sendParamsHint = state.sendParams
+            )) {
+                is WebActionResult.Success -> {
+                    val yt = youtubeWebRepository.getCurrentAccount()
+                    val localSession = accountRepository.getCurrentSession()
+                    val echoMsg = LiveChatMessage(
+                        id = "local_${System.currentTimeMillis()}",
+                        authorName = yt.displayName.ifBlank { localSession.displayName },
+                        authorAvatarUrl = yt.avatarUrl.ifBlank { localSession.avatarUrl },
+                        messageText = trimmed,
+                        timestampText = "Now"
+                    )
+                    _liveChatState.update {
+                        it.copy(
+                            isSending = false,
+                            messages = (it.messages + echoMsg).takeLast(250),
+                            statusMessage = null
+                        )
+                    }
+                }
+                is WebActionResult.Error -> {
+                    _liveChatState.update {
+                        it.copy(isSending = false, statusMessage = res.message)
+                    }
+                    if (res.needsAuth) openYouTubeSignIn()
+                }
             }
         }
     }

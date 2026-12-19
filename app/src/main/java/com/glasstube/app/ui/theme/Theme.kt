@@ -9,64 +9,110 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
+/**
+ * Palette modeled directly on the YouTube App Redesign Concept:
+ * Deep matte #121212 canvas, #242424 elevated surfaces, #E62117 YouTube red accent,
+ * #2196F3 verified checkmark blue, #22C55E active Shorts dot green, crisp #FFFFFF / #8E8E8E type.
+ */
 object MonochromeColors {
-    val Obsidian = Color(0xFF000000)
-    val Charcoal = Color(0xFF0B0B0E)
-    val Graphite = Color(0xFF141418)
-    val Smoke = Color(0xFF1D1D24)
-    val PureLight = Color(0xFFF5F5F7)
-    val Silver = Color(0xFFA8A8B2)
-    val Ash = Color(0xFF6E6E78)
-    val LiveAccent = Color(0xFFFF4545)
-    val GlassFillLow = Color(0x14FFFFFF)
-    val GlassFillMid = Color(0x20FFFFFF)
-    val GlassFillHigh = Color(0x30FFFFFF)
-    val SpecularBright = Color(0x48FFFFFF)
-    val SpecularMid = Color(0x1AFFFFFF)
-    val SpecularDim = Color(0x10FFFFFF)
+    val Obsidian = Color(0xFF121212)       // Main screen canvas
+    val Charcoal = Color(0xFF181818)       // Subtle section base
+    val Graphite = Color(0xFF242424)       // Elevated cards, bottom bar, mini-player, action panel
+    val Smoke = Color(0xFF282828)          // Active chips, subtle raised fills
+    val PureLight = Color(0xFFFFFFFF)      // Primary text & active icons
+    val Silver = Color(0xFF9E9E9E)         // Secondary / muted text & inactive icons
+    val Ash = Color(0xFF707070)            // Subtle tertiary labels & dividers
+    val LiveAccent = Color(0xFFE62117)     // Primary YouTube Red accent
+    val VerifiedBlue = Color(0xFF2196F3)   // Verified channel checkmark
+    val OnlineGreen = Color(0xFF22C55E)    // Active dot on Shorts avatars
+    val BorderHairline = Color(0xFF2E2E2E) // Crisp 1dp hairline outline
+    val GlassFillLow = Color(0xFF1E1E1E)
+    val GlassFillMid = Color(0xFF282828)
+    val GlassFillHigh = Color(0xFF333333)
+    val SpecularBright = Color(0xFF3A3A3A)
+    val SpecularMid = Color(0xFF2E2E2E)
+    val SpecularDim = Color(0xFF222222)
 }
 
-private val MonochromeColorScheme = darkColorScheme(
-    primary = MonochromeColors.PureLight,
-    onPrimary = MonochromeColors.Obsidian,
-    secondary = MonochromeColors.Silver,
+private val ConceptColorScheme = darkColorScheme(
+    primary = MonochromeColors.LiveAccent,
+    onPrimary = MonochromeColors.PureLight,
+    secondary = MonochromeColors.PureLight,
     onSecondary = MonochromeColors.Obsidian,
-    tertiary = MonochromeColors.Ash,
+    tertiary = MonochromeColors.VerifiedBlue,
     background = MonochromeColors.Obsidian,
     onBackground = MonochromeColors.PureLight,
-    surface = MonochromeColors.Charcoal,
+    surface = MonochromeColors.Graphite,
     onSurface = MonochromeColors.PureLight,
-    surfaceVariant = MonochromeColors.Graphite,
+    surfaceVariant = MonochromeColors.Smoke,
     onSurfaceVariant = MonochromeColors.Silver,
-    outline = MonochromeColors.SpecularMid
+    outline = MonochromeColors.BorderHairline
 )
 
-private val GlassTypography = Typography(
-    headlineSmall = TextStyle(
-        fontSize = 22.sp,
-        lineHeight = 28.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = (-0.4).sp,
+private val ConceptTypography = Typography(
+    headlineMedium = TextStyle(
+        fontSize = 24.sp,
+        lineHeight = 30.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = (-0.5).sp,
         color = MonochromeColors.PureLight
     ),
-    titleMedium = TextStyle(
-        fontSize = 16.sp,
-        lineHeight = 22.sp,
-        fontWeight = FontWeight.Medium,
+    headlineSmall = TextStyle(
+        fontSize = 20.sp,
+        lineHeight = 26.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = (-0.3).sp,
+        color = MonochromeColors.PureLight
+    ),
+    titleLarge = TextStyle(
+        fontSize = 18.sp,
+        lineHeight = 24.sp,
+        fontWeight = FontWeight.SemiBold,
         letterSpacing = (-0.2).sp,
         color = MonochromeColors.PureLight
     ),
-    bodyMedium = TextStyle(
+    titleMedium = TextStyle(
+        fontSize = 15.sp,
+        lineHeight = 21.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = (-0.15).sp,
+        color = MonochromeColors.PureLight
+    ),
+    titleSmall = TextStyle(
         fontSize = 14.sp,
-        lineHeight = 20.sp,
+        lineHeight = 19.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = MonochromeColors.PureLight
+    ),
+    bodyLarge = TextStyle(
+        fontSize = 15.sp,
+        lineHeight = 22.sp,
+        fontWeight = FontWeight.Normal,
+        color = MonochromeColors.PureLight
+    ),
+    bodyMedium = TextStyle(
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
         fontWeight = FontWeight.Normal,
         color = MonochromeColors.Silver
+    ),
+    bodySmall = TextStyle(
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        fontWeight = FontWeight.Normal,
+        color = MonochromeColors.Silver
+    ),
+    labelLarge = TextStyle(
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = MonochromeColors.PureLight
     ),
     labelMedium = TextStyle(
         fontSize = 12.sp,
         lineHeight = 16.sp,
         fontWeight = FontWeight.Medium,
-        letterSpacing = 0.2.sp,
+        letterSpacing = 0.1.sp,
         color = MonochromeColors.PureLight
     ),
     labelSmall = TextStyle(
@@ -80,8 +126,8 @@ private val GlassTypography = Typography(
 @Composable
 fun GlassTubeTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = MonochromeColorScheme,
-        typography = GlassTypography,
+        colorScheme = ConceptColorScheme,
+        typography = ConceptTypography,
         content = content
     )
 }

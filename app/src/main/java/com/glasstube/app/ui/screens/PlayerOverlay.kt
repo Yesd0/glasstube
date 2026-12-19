@@ -57,6 +57,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.BlurOn
@@ -82,6 +83,9 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.Tune
@@ -149,6 +153,10 @@ import com.glasstube.app.data.extractor.VideoStreamOption
 import com.glasstube.app.player.PlayerUiState
 import com.glasstube.app.ui.CommentsUiState
 import com.glasstube.app.ui.LiveChatUiState
+import com.glasstube.app.ui.components.CompactVideoRow
+import com.glasstube.app.ui.components.NotchedVideoThumbnail
+import com.glasstube.app.ui.components.SubscribeRedButton
+import com.glasstube.app.ui.components.VerifiedBadge
 import com.glasstube.app.ui.components.VideoFeedCard
 import com.glasstube.app.ui.theme.AmbientMonochromeBackdrop
 import com.glasstube.app.ui.theme.FrostedGlassCard
@@ -177,88 +185,63 @@ fun MiniPlayerCapsule(
     onExpand: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    dockedMode: Boolean = false
 ) {
     val progress = if (state.durationMs > 0L) {
         (state.positionMs.toFloat() / state.durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
 
-    Column(
-        modifier = modifier
+    val containerMod = if (dockedMode) {
+        modifier
             .fillMaxWidth()
-            .liquidGlassOverlay(
-                hazeState = hazeState,
-                shape = RoundedCornerShape(24.dp),
-                edgeRefractionWidth = 20.dp
-            )
+            .background(MonochromeColors.Graphite)
             .clickable(onClick = onExpand)
-    ) {
+    } else {
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(MonochromeColors.Graphite)
+            .border(0.8.dp, MonochromeColors.BorderHairline, RoundedCornerShape(18.dp))
+            .clickable(onClick = onExpand)
+    }
+
+    Column(modifier = containerMod) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            // Concept Mini-Player left rounded 16:9 thumbnail
             Box(
-                modifier = Modifier.size(48.dp),
+                modifier = Modifier
+                    .width(74.dp)
+                    .aspectRatio(16f / 9f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MonochromeColors.Obsidian),
                 contentAlignment = Alignment.Center
             ) {
-                // Monochrome edge glow halo behind the YouTube channel icon (never flat video thumbnail)
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.radialGradient(
-                                colors = listOf(
-                                    Color(0x70FFFFFF),
-                                    Color(0x28FFFFFF),
-                                    Color.Transparent
-                                )
-                            ),
-                            CircleShape
-                        )
-                )
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(MonochromeColors.Obsidian)
-                        .border(1.2.dp, MonochromeColors.SpecularBright, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (state.displayChannelAvatar.isNotBlank()) {
-                        AsyncImage(
-                            model = state.displayChannelAvatar,
-                            contentDescription = state.displayChannel,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.PlayArrow,
-                            contentDescription = state.displayChannel,
-                            tint = MonochromeColors.PureLight,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-                if (state.isAudioOnly) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .clip(CircleShape)
-                            .background(Color(0xDD000000))
-                            .border(0.8.dp, MonochromeColors.SpecularMid, CircleShape)
-                            .padding(3.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Headphones,
-                            contentDescription = null,
-                            tint = MonochromeColors.PureLight,
-                            modifier = Modifier.size(10.dp)
-                        )
-                    }
+                if (state.displayThumbnail.isNotBlank()) {
+                    AsyncImage(
+                        model = state.displayThumbnail,
+                        contentDescription = state.displayTitle,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else if (state.displayChannelAvatar.isNotBlank()) {
+                    AsyncImage(
+                        model = state.displayChannelAvatar,
+                        contentDescription = state.displayChannel,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = MonochromeColors.PureLight
+                    )
                 }
             }
 
@@ -266,22 +249,26 @@ fun MiniPlayerCapsule(
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (state.isLoadingStream) "Extracting stream..." else state.displayTitle,
-                    style = MaterialTheme.typography.titleMedium,
+                    text = if (state.isLoadingStream) "Loading stream..." else state.displayTitle,
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        color = MonochromeColors.PureLight
+                    ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                Spacer(modifier = Modifier.height(2.dp))
                 val subtitle = when {
                     !state.guardianStatus.isNullOrBlank() -> state.guardianStatus
                     else -> buildString {
                         append(state.displayChannel)
-                        if (state.isAudioOnly) append(" • Audio Only")
+                        if (state.isAudioOnly) append(" • Audio")
                         if (state.isOffline) append(" • Offline")
                     }
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     if (state.isPlaying && !state.isBuffering && !state.isLoadingStream) {
                         MiniPlayingBars()
@@ -295,8 +282,12 @@ fun MiniPlayerCapsule(
                             MonochromeColors.Silver
                         },
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
+                    if (state.guardianStatus.isNullOrBlank() && state.displayChannel.isNotBlank()) {
+                        VerifiedBadge(size = 11.dp)
+                    }
                 }
             }
 
@@ -306,38 +297,41 @@ fun MiniPlayerCapsule(
                         .padding(horizontal = 8.dp)
                         .size(20.dp),
                     strokeWidth = 2.dp,
-                    color = MonochromeColors.PureLight
+                    color = MonochromeColors.LiveAccent
                 )
             } else {
-                IconButton(onClick = onTogglePlayPause) {
+                IconButton(onClick = onTogglePlayPause, modifier = Modifier.size(38.dp)) {
                     Icon(
                         imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = if (state.isPlaying) "Pause" else "Play",
-                        tint = MonochromeColors.PureLight
+                        tint = MonochromeColors.PureLight,
+                        modifier = Modifier.size(24.dp)
                     )
                 }
             }
 
-            IconButton(onClick = onClose) {
+            IconButton(onClick = onClose, modifier = Modifier.size(36.dp)) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = "Close player",
-                    tint = MonochromeColors.Silver
+                    tint = MonochromeColors.PureLight,
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
 
+        // Thin full-width YouTube-red progress bar
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(2.dp)
-                .background(MonochromeColors.GlassFillLow)
+                .background(Color(0xFF333333))
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxHeight()
                     .fillMaxWidth(progress)
-                    .background(MonochromeColors.PureLight)
+                    .background(MonochromeColors.LiveAccent)
             )
         }
     }
@@ -372,6 +366,7 @@ fun ExpandedPlayerScreen(
     onToggleLike: (String) -> Unit = {},
     onToggleLiveChat: (Boolean) -> Unit = {},
     onSwitchLiveChatMode: (LiveChatMode) -> Unit = {},
+    onSendLiveChatMessage: (String) -> Unit = {},
     onToggleComments: (Boolean) -> Unit = {},
     onPostComment: (String) -> Unit = {},
     onRequireSignIn: () -> Unit = {},
@@ -869,6 +864,8 @@ fun ExpandedPlayerScreen(
                         onMinimize = onMinimize,
                         onOpenUnifiedMenu = { showUnifiedMenu = true },
                         onTogglePlayPause = onTogglePlayPause,
+                        onSkipBack = { onSkipBy(-skipSeconds * 1000L) },
+                        onSkipForward = { onSkipBy(skipSeconds * 1000L) },
                         onToggleFullscreen = onToggleFullscreen,
                         onOpenLandscapeUpNext = {
                             showLandscapeUpNext = true
@@ -960,6 +957,7 @@ fun ExpandedPlayerScreen(
                             onToggleLike = onToggleLike,
                             onToggleLiveChat = onToggleLiveChat,
                             onSwitchLiveChatMode = onSwitchLiveChatMode,
+                            onSendLiveChatMessage = onSendLiveChatMessage,
                             onToggleComments = onToggleComments,
                             onPostComment = onPostComment,
                             onRequireSignIn = onRequireSignIn,
@@ -1163,6 +1161,8 @@ private fun PlayerHudOverlay(
     onMinimize: () -> Unit,
     onOpenUnifiedMenu: () -> Unit,
     onTogglePlayPause: () -> Unit,
+    onSkipBack: () -> Unit = {},
+    onSkipForward: () -> Unit = {},
     onToggleFullscreen: () -> Unit,
     onOpenLandscapeUpNext: () -> Unit = {}
 ) {
@@ -1171,12 +1171,12 @@ private fun PlayerHudOverlay(
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    listOf(Color(0xAA000000), Color(0x28000000), Color(0xC2000000))
+                    listOf(Color(0x99000000), Color(0x18000000), Color(0xBF000000))
                 )
             )
-            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
     ) {
-        // Top HUD: Minimize + ONE unified control button
+        // Concept Top HUD: minimize chevron (left) + Settings gear (right)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1188,45 +1188,59 @@ private fun PlayerHudOverlay(
                 Icon(
                     imageVector = Icons.Rounded.KeyboardArrowDown,
                     contentDescription = "Minimize player",
-                    tint = MonochromeColors.PureLight
+                    tint = MonochromeColors.PureLight,
+                    modifier = Modifier.size(28.dp)
                 )
             }
 
-            MonochromeGlassPill(
-                label = buildString {
-                    append(
-                        if (state.isAutoQuality) {
-                            "Auto (${state.selectedQuality?.qualityLabel ?: "Best"})"
-                        } else {
-                            state.selectedQuality?.qualityLabel ?: "Auto"
-                        }
-                    )
-                    if (abs(state.playbackSpeed - 1.0f) >= 0.05f) {
-                        append(" • ${formatSpeedLabel(state.playbackSpeed)}")
-                    }
-                    if (state.isAudioOnly) append(" • Audio")
-                },
-                icon = Icons.Rounded.Tune,
-                onClick = onOpenUnifiedMenu
-            )
+            IconButton(onClick = onOpenUnifiedMenu) {
+                Icon(
+                    imageVector = Icons.Rounded.Settings,
+                    contentDescription = "Player settings",
+                    tint = MonochromeColors.PureLight,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
         }
 
-        // Single clean Center Play / Pause button (left/right skip handled by double-tap)
-        IconButton(
-            onClick = onTogglePlayPause,
-            modifier = Modifier
-                .align(Alignment.Center)
-                .size(58.dp)
-                .clip(CircleShape)
-                .background(Color(0x99FFFFFF))
-                .border(1.dp, MonochromeColors.PureLight, CircleShape)
+        // Concept Center Controls: |<   ▶/❚❚   >|
+        Row(
+            modifier = Modifier.align(Alignment.Center),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(28.dp)
         ) {
-            Icon(
-                imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                contentDescription = if (state.isPlaying) "Pause" else "Play",
-                tint = MonochromeColors.Obsidian,
-                modifier = Modifier.size(32.dp)
-            )
+            IconButton(onClick = onSkipBack, modifier = Modifier.size(44.dp)) {
+                Icon(
+                    imageVector = Icons.Rounded.SkipPrevious,
+                    contentDescription = "Skip back",
+                    tint = MonochromeColors.PureLight,
+                    modifier = Modifier.size(30.dp)
+                )
+            }
+
+            IconButton(
+                onClick = onTogglePlayPause,
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x55000000))
+            ) {
+                Icon(
+                    imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = if (state.isPlaying) "Pause" else "Play",
+                    tint = MonochromeColors.PureLight,
+                    modifier = Modifier.size(38.dp)
+                )
+            }
+
+            IconButton(onClick = onSkipForward, modifier = Modifier.size(44.dp)) {
+                Icon(
+                    imageVector = Icons.Rounded.SkipNext,
+                    contentDescription = "Skip forward",
+                    tint = MonochromeColors.PureLight,
+                    modifier = Modifier.size(30.dp)
+                )
+            }
         }
 
         val currentFraction = if (isScrubbing) {
@@ -1252,19 +1266,40 @@ private fun PlayerHudOverlay(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val isLive = state.activeVideo?.isLive == true
-                Text(
-                    text = if (isLive) "• LIVE" else "${Formatters.formatMillis(displayedPosMs)} / ${Formatters.formatMillis(state.durationMs)}",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        color = MonochromeColors.PureLight,
-                        fontWeight = if (isLive) FontWeight.Bold else FontWeight.Normal
-                    )
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.padding(start = 6.dp)
+                ) {
+                    if (isLive) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(MonochromeColors.LiveAccent)
+                        )
+                        Text(
+                            text = "LIVE",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = MonochromeColors.PureLight,
+                                fontWeight = FontWeight.Bold
+                            )
+                        )
+                    } else {
+                        Text(
+                            text = "${Formatters.formatMillis(displayedPosMs)} / ${Formatters.formatMillis(state.durationMs)}",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = MonochromeColors.PureLight,
+                                fontWeight = FontWeight.Medium
+                            )
+                        )
+                    }
+                }
                 if (state.isFullscreen && hasRelatedVideos) {
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
-                            .background(Color(0x88141418))
-                            .border(0.7.dp, MonochromeColors.SpecularBright, RoundedCornerShape(50))
+                            .background(Color(0x99242424))
                             .clickable(onClick = onOpenLandscapeUpNext)
                             .padding(horizontal = 12.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1298,11 +1333,11 @@ private fun PlayerHudOverlay(
                 onValueChange = onScrubStart,
                 onValueChangeFinished = onScrubEnd,
                 colors = SliderDefaults.colors(
-                    thumbColor = MonochromeColors.PureLight,
-                    activeTrackColor = MonochromeColors.PureLight,
-                    inactiveTrackColor = MonochromeColors.GlassFillMid
+                    thumbColor = MonochromeColors.LiveAccent,
+                    activeTrackColor = MonochromeColors.LiveAccent,
+                    inactiveTrackColor = Color(0x55FFFFFF)
                 ),
-                modifier = Modifier.height(26.dp)
+                modifier = Modifier.height(24.dp)
             )
         }
     }
@@ -1392,38 +1427,18 @@ private fun LandscapeUpNextTray(
             items(videos.take(20), key = { "land_rec_${it.url}" }) { video ->
                 Column(
                     modifier = Modifier
-                        .width(192.dp)
+                        .width(196.dp)
                         .clickable { onPlayVideo(video.url) }
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(16f / 9f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0xFF141418))
-                            .border(0.7.dp, Color(0x33FFFFFF), RoundedCornerShape(10.dp))
-                    ) {
-                        AsyncImage(
-                            model = video.thumbnailUrl,
-                            contentDescription = video.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        val badge = if (video.isLive) "LIVE" else Formatters.formatDuration(video.durationSeconds)
-                        Text(
-                            text = badge,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                color = MonochromeColors.PureLight,
-                                fontWeight = if (video.isLive) FontWeight.Bold else FontWeight.Medium
-                            ),
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(6.dp)
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(if (video.isLive) Color(0xE6CC1818) else Color(0xCC000000))
-                                .padding(horizontal = 5.dp, vertical = 2.dp)
-                        )
-                    }
+                    NotchedVideoThumbnail(
+                        thumbnailUrl = video.thumbnailUrl,
+                        contentDescription = video.title,
+                        isLive = video.isLive,
+                        cornerRadius = 12.dp,
+                        notchDiameter = 28.dp,
+                        playIconSize = 11.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = video.title,
@@ -1463,6 +1478,7 @@ private fun VideoDetailsBody(
     onToggleLike: (String) -> Unit,
     onToggleLiveChat: (Boolean) -> Unit,
     onSwitchLiveChatMode: (LiveChatMode) -> Unit,
+    onSendLiveChatMessage: (String) -> Unit,
     onToggleComments: (Boolean) -> Unit,
     onPostComment: (String) -> Unit,
     onRequireSignIn: () -> Unit,
@@ -1537,147 +1553,168 @@ private fun VideoDetailsBody(
         }
 
         if (activeVideo != null) {
+            // Concept Channel + Rounded #242424 Action Panel + Bell + Wide Red Subscribe Button
             item(key = "channel_row") {
-                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                    FrostedGlassCard(
-                        shape = RoundedCornerShape(20.dp),
-                        onClick = { onOpenChannel(activeVideo.channelUrl) }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenChannel(activeVideo.channelUrl) }
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(MonochromeColors.Graphite),
+                        contentAlignment = Alignment.Center
                     ) {
+                        if (activeVideo.channelAvatarUrl.isNotBlank()) {
+                            AsyncImage(
+                                model = activeVideo.channelAvatarUrl,
+                                contentDescription = activeVideo.channelName,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Person,
+                                contentDescription = null,
+                                tint = MonochromeColors.Silver
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(42.dp)
-                                    .clip(CircleShape)
-                                    .background(MonochromeColors.Smoke)
-                                    .border(1.dp, MonochromeColors.SpecularMid, CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (activeVideo.channelAvatarUrl.isNotBlank()) {
-                                    AsyncImage(
-                                        model = activeVideo.channelAvatarUrl,
-                                        contentDescription = activeVideo.channelName,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Person,
-                                        contentDescription = null,
-                                        tint = MonochromeColors.Silver
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = activeVideo.channelName,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (activeVideo.subscriberCount >= 0L) {
-                                    Text(
-                                        text = Formatters.formatCompactCount(
-                                            activeVideo.subscriberCount,
-                                            "subscribers"
-                                        ),
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
-                                }
-                            }
-                            MonochromeGlassPill(
-                                label = if (isSubscribed) "Subscribed" else "Subscribe",
-                                icon = if (isSubscribed) Icons.Rounded.Check else Icons.Rounded.Add,
-                                selected = isSubscribed,
-                                onClick = {
+                            Text(
+                                text = activeVideo.channelName,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            VerifiedBadge(size = 13.dp)
+                        }
+                        if (activeVideo.subscriberCount >= 0L) {
+                            Text(
+                                text = Formatters.formatCompactCount(activeVideo.subscriberCount, "subscribers"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MonochromeColors.Silver
+                            )
+                        }
+                    }
+                    IconButton(onClick = onToggleDescription, modifier = Modifier.size(34.dp)) {
+                        Icon(
+                            imageVector = if (expandDescription) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = "Description",
+                            tint = MonochromeColors.Silver
+                        )
+                    }
+                }
+            }
+
+            // Rounded #242424 Action Panel + Bell + Wide Red Subscribe Pill
+            item(key = "unified_control_button") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(MonochromeColors.Graphite)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    val displayedLikes = if (isLiked) activeVideo.likeCount.coerceAtLeast(0L) + 1L else activeVideo.likeCount
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        ConceptPlayerAction(
+                            icon = Icons.Rounded.ThumbUp,
+                            label = if (displayedLikes > 0L) Formatters.formatCompactCount(displayedLikes, "").trim() else "Like",
+                            highlighted = isLiked,
+                            onClick = { onToggleLike(activeVideo.url) }
+                        )
+                        if (activeVideo.isLive || liveChatState.isAvailable) {
+                            ConceptPlayerAction(
+                                icon = Icons.Rounded.ChatBubbleOutline,
+                                label = if (liveChatState.messages.isNotEmpty()) "${liveChatState.messages.size}" else "Chat",
+                                highlighted = liveChatState.isExpanded,
+                                onClick = { onToggleLiveChat(!liveChatState.isExpanded) }
+                            )
+                        } else {
+                            ConceptPlayerAction(
+                                icon = Icons.Rounded.Forum,
+                                label = if (commentsState.comments.isNotEmpty()) "${commentsState.comments.size}" else "Comments",
+                                highlighted = commentsState.isExpanded,
+                                onClick = { onToggleComments(!commentsState.isExpanded) }
+                            )
+                        }
+                        if (!state.isOffline && !activeVideo.isLive) {
+                            ConceptPlayerAction(
+                                icon = Icons.Rounded.Download,
+                                label = "Download",
+                                onClick = onOpenDownload
+                            )
+                        }
+                        if (onSaveCurrentToPlaylist != null) {
+                            ConceptPlayerAction(
+                                icon = Icons.Rounded.PlaylistAdd,
+                                label = "Save",
+                                onClick = onSaveCurrentToPlaylist
+                            )
+                        }
+                        ConceptPlayerAction(
+                            icon = Icons.Rounded.Tune,
+                            label = state.selectedQuality?.qualityLabel ?: "Auto",
+                            onClick = onOpenUnifiedMenu
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(MonochromeColors.Smoke)
+                                .clickable {
                                     onToggleSubscribe(
                                         activeVideo.channelUrl,
                                         activeVideo.channelName,
                                         activeVideo.channelAvatarUrl,
                                         activeVideo.subscriberCount
                                     )
-                                }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Notifications,
+                                contentDescription = "Alerts",
+                                tint = MonochromeColors.PureLight,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
-                    }
-                }
-            }
-
-            // Quick Action Pills: Like, Live Chat / Comments, and Player Menu
-            item(key = "unified_control_button") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val displayedLikes = if (isLiked) activeVideo.likeCount.coerceAtLeast(0L) + 1L else activeVideo.likeCount
-                    MonochromeGlassPill(
-                        label = when {
-                            isLiked && displayedLikes > 0L -> "Liked • ${Formatters.formatCompactCount(displayedLikes, "")}".trim()
-                            isLiked -> "Liked"
-                            displayedLikes > 0L -> Formatters.formatCompactCount(displayedLikes, "")
-                            else -> "Like"
-                        },
-                        icon = Icons.Rounded.ThumbUp,
-                        selected = isLiked,
-                        onClick = { onToggleLike(activeVideo.url) }
-                    )
-
-                    if (!state.isOffline && !activeVideo.isLive) {
-                        MonochromeGlassPill(
-                            label = "Download",
-                            icon = Icons.Rounded.Download,
-                            onClick = onOpenDownload
-                        )
-                    }
-
-                    if (onSaveCurrentToPlaylist != null) {
-                        MonochromeGlassPill(
-                            label = "Save",
-                            icon = Icons.Rounded.PlaylistAdd,
-                            onClick = onSaveCurrentToPlaylist
-                        )
-                    }
-
-                    if (activeVideo.isLive || liveChatState.isAvailable) {
-                        MonochromeGlassPill(
-                            label = if (liveChatState.messages.isNotEmpty()) {
-                                "Live Chat (${liveChatState.messages.size})"
-                            } else {
-                                "Live Chat"
+                        SubscribeRedButton(
+                            isSubscribed = isSubscribed,
+                            onClick = {
+                                onToggleSubscribe(
+                                    activeVideo.channelUrl,
+                                    activeVideo.channelName,
+                                    activeVideo.channelAvatarUrl,
+                                    activeVideo.subscriberCount
+                                )
                             },
-                            icon = Icons.Rounded.ChatBubbleOutline,
-                            selected = liveChatState.isExpanded,
-                            onClick = { onToggleLiveChat(!liveChatState.isExpanded) }
+                            height = 40.dp,
+                            modifier = Modifier.weight(1f)
                         )
                     }
-
-                    if (!activeVideo.isLive) {
-                        MonochromeGlassPill(
-                            label = if (commentsState.comments.isNotEmpty()) {
-                                "Comments (${commentsState.comments.size})"
-                            } else {
-                                "Comments"
-                            },
-                            icon = Icons.Rounded.Forum,
-                            selected = commentsState.isExpanded,
-                            onClick = { onToggleComments(!commentsState.isExpanded) }
-                        )
-                    }
-
-                    MonochromeGlassPill(
-                        label = "Menu • ${state.selectedQuality?.qualityLabel ?: "Auto"} • ${formatSpeedLabel(state.playbackSpeed)}",
-                        icon = Icons.Rounded.Tune,
-                        onClick = onOpenUnifiedMenu
-                    )
                 }
             }
 
@@ -1685,8 +1722,11 @@ private fun VideoDetailsBody(
                 item(key = "live_chat_card") {
                     LiveChatPanel(
                         state = liveChatState,
+                        isYouTubeConnected = isYouTubeConnected,
                         onCollapse = { onToggleLiveChat(false) },
-                        onSwitchMode = onSwitchLiveChatMode
+                        onSwitchMode = onSwitchLiveChatMode,
+                        onSend = onSendLiveChatMessage,
+                        onRequireSignIn = onRequireSignIn
                     )
                 }
             }
@@ -1731,24 +1771,55 @@ private fun VideoDetailsBody(
             if (activeVideo.relatedVideos.isNotEmpty()) {
                 item(key = "related_header") {
                     Text(
-                        text = "Up Next",
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.padding(horizontal = 16.dp)
+                        text = "Maybe you like that",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                     )
                 }
 
                 items(activeVideo.relatedVideos, key = { it.url }) { related ->
-                    VideoFeedCard(
+                    CompactVideoRow(
                         video = related,
+                        showChannelAvatar = true,
                         onClick = { onPlayRelated(related.url) },
-                        onChannelClick = { onOpenChannel(related.channelUrl) },
-                        onSaveToPlaylist = onSaveRelatedToPlaylist?.let { cb ->
-                            { cb(related) }
-                        }
+                        onMoreClick = onSaveRelatedToPlaylist?.let { cb -> { cb(related) } }
                     )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ConceptPlayerAction(
+    icon: ImageVector,
+    label: String,
+    highlighted: Boolean = false,
+    onClick: () -> Unit
+) {
+    val tint = if (highlighted) MonochromeColors.LiveAccent else MonochromeColors.PureLight
+    Column(
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = tint,
+            modifier = Modifier.size(21.dp)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                color = if (highlighted) MonochromeColors.LiveAccent else MonochromeColors.Silver,
+                fontWeight = if (highlighted) FontWeight.Bold else FontWeight.Medium
+            ),
+            maxLines = 1
+        )
     }
 }
 
@@ -2305,9 +2376,13 @@ private fun MiniPlayingBars() {
 @Composable
 private fun LiveChatPanel(
     state: LiveChatUiState,
+    isYouTubeConnected: Boolean,
     onCollapse: () -> Unit,
-    onSwitchMode: (LiveChatMode) -> Unit
+    onSwitchMode: (LiveChatMode) -> Unit,
+    onSend: (String) -> Unit,
+    onRequireSignIn: () -> Unit
 ) {
+    var draft by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var lastSeenCount by remember(state.videoUrl, state.selectedMode) { mutableIntStateOf(0) }
@@ -2375,7 +2450,7 @@ private fun LiveChatPanel(
                                 modifier = Modifier
                                     .size(8.dp)
                                     .clip(CircleShape)
-                                    .background(MonochromeColors.PureLight.copy(alpha = liveDotAlpha))
+                                    .background(MonochromeColors.LiveAccent.copy(alpha = liveDotAlpha))
                             )
                         }
                         Text(
@@ -2394,22 +2469,12 @@ private fun LiveChatPanel(
                             )
                         }
                     }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = "Read-only",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MonochromeColors.Ash
+                    IconButton(onClick = onCollapse, modifier = Modifier.size(30.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowUp,
+                            contentDescription = "Collapse chat",
+                            tint = MonochromeColors.Silver
                         )
-                        IconButton(onClick = onCollapse, modifier = Modifier.size(30.dp)) {
-                            Icon(
-                                imageVector = Icons.Rounded.KeyboardArrowUp,
-                                contentDescription = "Collapse chat",
-                                tint = MonochromeColors.Silver
-                            )
-                        }
                     }
                 }
 
@@ -2521,6 +2586,82 @@ private fun LiveChatPanel(
                         style = MaterialTheme.typography.labelSmall,
                         color = MonochromeColors.Silver
                     )
+                }
+
+                // Live Chat Message Composer (Re-enabled per user request)
+                if (!state.isReplay) {
+                    if (isYouTubeConnected) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(24.dp))
+                                .background(MonochromeColors.Obsidian)
+                                .border(1.dp, MonochromeColors.BorderHairline, RoundedCornerShape(24.dp))
+                                .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                                if (draft.isEmpty()) {
+                                    Text(
+                                        text = "Chat live on YouTube...",
+                                        style = MaterialTheme.typography.bodyMedium.copy(color = MonochromeColors.Ash)
+                                    )
+                                }
+                                BasicTextField(
+                                    value = draft,
+                                    onValueChange = { draft = it },
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = MonochromeColors.PureLight),
+                                    cursorBrush = SolidColor(MonochromeColors.LiveAccent),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    val msg = draft.trim()
+                                    if (msg.isNotEmpty() && !state.isSending) {
+                                        draft = ""
+                                        onSend(msg)
+                                    }
+                                },
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(MonochromeColors.LiveAccent)
+                            ) {
+                                if (state.isSending) {
+                                    CircularProgressIndicator(
+                                        color = Color.White,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.Send,
+                                        contentDescription = "Send message",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(50))
+                                .background(MonochromeColors.LiveAccent)
+                                .clickable(onClick = onRequireSignIn)
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Sign in with YouTube to chat live",
+                                style = MaterialTheme.typography.labelLarge.copy(color = Color.White)
+                            )
+                        }
+                    }
                 }
             }
         }

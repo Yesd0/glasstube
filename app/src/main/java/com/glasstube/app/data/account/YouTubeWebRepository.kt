@@ -1134,10 +1134,14 @@ class YouTubeWebRepository(context: Context) {
             }
         }
 
+        val sendParams = findJsonObject(liveChatCont, "sendLiveChatMessageEndpoint")
+            ?.optString("params")
+            ?.takeIf { it.isNotBlank() }
+
         return LiveChatPage(
             messages = messages,
             continuation = nextCont,
-            sendParams = null,
+            sendParams = sendParams,
             timeoutMs = timeoutMs,
             isReplay = isReplay,
             isAvailable = true,

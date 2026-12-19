@@ -25,11 +25,16 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.PlaylistPlay
@@ -51,7 +56,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -61,7 +69,11 @@ import com.glasstube.app.data.local.PlaylistEntity
 import com.glasstube.app.data.local.WatchHistoryEntity
 import com.glasstube.app.shorts.ShortItem
 import com.glasstube.app.ui.ChannelUiState
+import com.glasstube.app.ui.components.CompactVideoRow
 import com.glasstube.app.ui.components.ShortThumbnailCard
+import com.glasstube.app.ui.components.SlidingUnderlineTabItem
+import com.glasstube.app.ui.components.SubscribeRedButton
+import com.glasstube.app.ui.components.VerifiedBadge
 import com.glasstube.app.ui.components.VideoFeedCard
 import com.glasstube.app.ui.theme.AmbientMonochromeBackdrop
 import com.glasstube.app.ui.theme.FrostedGlassCard
@@ -188,134 +200,202 @@ fun ChannelSheet(
                         contentPadding = PaddingValues(bottom = 24.dp + extraBottomPadding)
                     ) {
                         item(key = "channel_banner") {
-                            Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                                FrostedGlassCard(shape = RoundedCornerShape(24.dp)) {
-                                    Column {
+                            var expandBio by rememberSaveable(channel.url) { mutableStateOf(false) }
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                // Full-width dark banner with overlaid avatar on RIGHT and Bell + red Subscribe on LEFT
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(172.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(132.dp)
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    listOf(Color(0xFF1D1D22), Color(0xFF121212))
+                                                )
+                                            )
+                                    ) {
                                         if (channel.bannerUrl.isNotBlank()) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(116.dp)
-                                            ) {
-                                                AsyncImage(
-                                                    model = channel.bannerUrl,
-                                                    contentDescription = null,
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxSize()
-                                                )
-                                            }
+                                            AsyncImage(
+                                                model = channel.bannerUrl,
+                                                contentDescription = null,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
                                         }
-
-                                        Row(
+                                        Box(
                                             modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(16.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
+                                                .fillMaxSize()
+                                                .background(
+                                                    Brush.verticalGradient(
+                                                        listOf(Color(0x66000000), Color.Transparent, Color(0xAA121212))
+                                                    )
+                                                )
+                                        )
+                                    }
+
+                                    // Left: Circular outline bell + wide red pill Subscribe button
+                                    Row(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomStart)
+                                            .padding(start = 16.dp, bottom = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        if (!state.isOwnChannel) {
                                             Box(
                                                 modifier = Modifier
-                                                    .size(58.dp)
+                                                    .size(38.dp)
                                                     .clip(CircleShape)
-                                                    .background(MonochromeColors.Smoke)
-                                                    .border(1.dp, MonochromeColors.SpecularBright, CircleShape),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                if (channel.avatarUrl.isNotBlank()) {
-                                                    AsyncImage(
-                                                        model = channel.avatarUrl,
-                                                        contentDescription = channel.name,
-                                                        contentScale = ContentScale.Crop,
-                                                        modifier = Modifier.fillMaxSize()
-                                                    )
-                                                } else {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.Person,
-                                                        contentDescription = channel.name,
-                                                        tint = MonochromeColors.PureLight,
-                                                        modifier = Modifier.size(28.dp)
-                                                    )
-                                                }
-                                            }
-                                            Spacer(modifier = Modifier.width(12.dp))
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = channel.name,
-                                                    style = MaterialTheme.typography.titleMedium
-                                                )
-                                                if (channel.subscriberCount >= 0L) {
-                                                    Text(
-                                                        text = Formatters.formatCompactCount(
-                                                            channel.subscriberCount,
-                                                            "subscribers"
-                                                        ),
-                                                        style = MaterialTheme.typography.bodyMedium
-                                                    )
-                                                } else if (state.isOwnChannel) {
-                                                    Text(
-                                                        text = "Your YouTube Channel",
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = MonochromeColors.Silver
-                                                    )
-                                                }
-                                            }
-                                            if (state.isOwnChannel) {
-                                                MonochromeGlassPill(
-                                                    label = "Your Channel",
-                                                    selected = true,
-                                                    onClick = {}
-                                                )
-                                            } else {
-                                                MonochromeGlassPill(
-                                                    label = if (isSubscribed) "Subscribed" else "Subscribe",
-                                                    icon = if (isSubscribed) Icons.Rounded.Check else Icons.Rounded.Add,
-                                                    selected = isSubscribed,
-                                                    onClick = {
+                                                    .background(MonochromeColors.Graphite)
+                                                    .border(0.8.dp, MonochromeColors.BorderHairline, CircleShape)
+                                                    .clickable {
                                                         onToggleSubscribe(
                                                             channel.url,
                                                             channel.name,
                                                             channel.avatarUrl,
                                                             channel.subscriberCount
                                                         )
-                                                    }
+                                                    },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Notifications,
+                                                    contentDescription = "Alerts",
+                                                    tint = MonochromeColors.PureLight,
+                                                    modifier = Modifier.size(19.dp)
+                                                )
+                                            }
+                                            SubscribeRedButton(
+                                                isSubscribed = isSubscribed,
+                                                onClick = {
+                                                    onToggleSubscribe(
+                                                        channel.url,
+                                                        channel.name,
+                                                        channel.avatarUrl,
+                                                        channel.subscriberCount
+                                                    )
+                                                },
+                                                height = 38.dp
+                                            )
+                                        } else {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(50))
+                                                    .background(MonochromeColors.Smoke)
+                                                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Your Channel",
+                                                    style = MaterialTheme.typography.labelLarge
                                                 )
                                             }
                                         }
+                                    }
 
-                                        if (channel.description.isNotBlank()) {
-                                            Text(
-                                                text = channel.description,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                maxLines = 3,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.padding(
-                                                    start = 16.dp,
-                                                    end = 16.dp,
-                                                    bottom = 16.dp
-                                                )
+                                    // Right: Overlapping circular avatar
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(end = 16.dp)
+                                            .size(82.dp)
+                                            .clip(CircleShape)
+                                            .background(MonochromeColors.Graphite)
+                                            .border(3.dp, MonochromeColors.Obsidian, CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (channel.avatarUrl.isNotBlank()) {
+                                            AsyncImage(
+                                                model = channel.avatarUrl,
+                                                contentDescription = channel.name,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Person,
+                                                contentDescription = channel.name,
+                                                tint = MonochromeColors.PureLight,
+                                                modifier = Modifier.size(34.dp)
                                             )
                                         }
+                                    }
+                                }
+
+                                // Name + Verified + Biography toggle + subs/videos meta
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = channel.name,
+                                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        VerifiedBadge(size = 16.dp)
+                                    }
+
+                                    val meta = buildList {
+                                        if (channel.subscriberCount >= 0L) {
+                                            add(Formatters.formatCompactCount(channel.subscriberCount, "subscribers"))
+                                        }
+                                        if (channel.videos.isNotEmpty()) {
+                                            add("${channel.videos.size} videos")
+                                        }
+                                    }.joinToString(" • ")
+
+                                    Row(
+                                        modifier = Modifier.clickable { expandBio = !expandBio },
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = if (meta.isNotBlank()) "Biography • $meta" else "Biography",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MonochromeColors.Silver
+                                        )
+                                        if (channel.description.isNotBlank()) {
+                                            Icon(
+                                                imageVector = if (expandBio) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                                                contentDescription = null,
+                                                tint = MonochromeColors.Silver,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+
+                                    if (expandBio && channel.description.isNotBlank()) {
+                                        Text(
+                                            text = channel.description,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MonochromeColors.Silver,
+                                            modifier = Modifier.padding(top = 4.dp)
+                                        )
                                     }
                                 }
                             }
                         }
 
-                        // Channel Filter Bar: Recommended, Most Viewed, Hyped, All Videos, Live, Past Live
+                        // Concept Horizontal Tabs with short red pill underline indicator
                         item(key = "channel_filter_tabs") {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .horizontalScroll(rememberScrollState())
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 ChannelFilterTab.entries.forEach { tab ->
-                                    val tabIcon = when (tab) {
-                                        ChannelFilterTab.HYPED -> Icons.Rounded.LocalFireDepartment
-                                        ChannelFilterTab.SHORTS -> Icons.Rounded.PlayCircle
-                                        ChannelFilterTab.LIVE -> Icons.Rounded.Sensors
-                                        ChannelFilterTab.PAST_LIVE -> Icons.Rounded.History
-                                        else -> null
-                                    }
                                     val label = when {
                                         tab == ChannelFilterTab.SHORTS && channel.shorts.isNotEmpty() ->
                                             "Shorts (${channel.shorts.size})"
@@ -325,15 +405,13 @@ fun ChannelSheet(
                                             "Past Live (${channel.pastLiveStreams.size})"
                                         else -> tab.label
                                     }
-                                    MonochromeGlassPill(
+                                    SlidingUnderlineTabItem(
                                         label = label,
-                                        icon = tabIcon,
                                         selected = activeTab == tab,
                                         onClick = { activeTab = tab }
                                     )
                                 }
                             }
-                            HorizontalDivider(thickness = 0.8.dp, color = MonochromeColors.SpecularDim)
                         }
 
                         if (activeTab == ChannelFilterTab.SHORTS) {

@@ -33,11 +33,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NorthWest
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -73,8 +79,10 @@ import com.glasstube.app.data.local.SearchHistoryEntity
 import com.glasstube.app.shorts.ShortItem
 import com.glasstube.app.ui.SearchUiState
 import com.glasstube.app.ui.components.ChannelResultCard
+import com.glasstube.app.ui.components.CompactVideoRow
 import com.glasstube.app.ui.components.LoadingGlassSkeleton
 import com.glasstube.app.ui.components.ShortThumbnailCard
+import com.glasstube.app.ui.components.SlidingUnderlineTabItem
 import com.glasstube.app.ui.components.VideoFeedCard
 import com.glasstube.app.ui.theme.AmbientMonochromeBackdrop
 import com.glasstube.app.ui.theme.FrostedGlassCard
@@ -148,12 +156,13 @@ fun SearchScreen(
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            // Monochrome Liquid Glass Search Input Header
+            // Concept Explore Top Bar: <  Explore  ⋮
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 IconButton(onClick = onClose) {
                     Icon(
@@ -162,33 +171,60 @@ fun SearchScreen(
                         tint = MonochromeColors.PureLight
                     )
                 }
+                Text(
+                    text = "Explore",
+                    style = MaterialTheme.typography.titleLarge
+                )
+                IconButton(onClick = { showFilterDialog = true }) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = "Filters",
+                        tint = if (hasActiveFilter) MonochromeColors.LiveAccent else MonochromeColors.PureLight
+                    )
+                }
+            }
 
+            // Rounded outlined Search input + square outlined filter button
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .height(44.dp)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(Color(0xFF16161B))
-                        .border(0.75.dp, MonochromeColors.SpecularMid, RoundedCornerShape(22.dp))
+                        .height(46.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MonochromeColors.Obsidian)
+                        .border(1.dp, MonochromeColors.BorderHairline, RoundedCornerShape(14.dp))
                         .padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = MonochromeColors.Silver,
+                        modifier = Modifier.size(19.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
                     Box(
                         modifier = Modifier.weight(1f),
                         contentAlignment = Alignment.CenterStart
                     ) {
                         if (state.query.isEmpty()) {
                             Text(
-                                text = "Search YouTube",
-                                style = MaterialTheme.typography.bodyMedium.copy(color = MonochromeColors.Silver)
+                                text = "Search",
+                                style = MaterialTheme.typography.bodyLarge.copy(color = MonochromeColors.Silver)
                             )
                         }
                         BasicTextField(
                             value = state.query,
                             onValueChange = onQueryChange,
                             singleLine = true,
-                            textStyle = MaterialTheme.typography.titleMedium.copy(color = MonochromeColors.PureLight),
-                            cursorBrush = SolidColor(MonochromeColors.PureLight),
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = MonochromeColors.PureLight),
+                            cursorBrush = SolidColor(MonochromeColors.LiveAccent),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                             keyboardActions = KeyboardActions(
                                 onSearch = {
@@ -207,7 +243,7 @@ fun SearchScreen(
                                 onClearQuery()
                                 focusRequester.requestFocus()
                             },
-                            modifier = Modifier.size(30.dp)
+                            modifier = Modifier.size(28.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
@@ -216,65 +252,114 @@ fun SearchScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                         }
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = null,
-                            tint = MonochromeColors.Ash,
-                            modifier = Modifier.size(18.dp)
-                        )
                     }
                 }
 
-                IconButton(onClick = { showFilterDialog = true }) {
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (hasActiveFilter) MonochromeColors.LiveAccent else MonochromeColors.Obsidian)
+                        .border(
+                            1.dp,
+                            if (hasActiveFilter) MonochromeColors.LiveAccent else MonochromeColors.BorderHairline,
+                            RoundedCornerShape(14.dp)
+                        )
+                        .clickable { showFilterDialog = true },
+                    contentAlignment = Alignment.Center
+                ) {
                     Icon(
                         imageVector = Icons.Rounded.Tune,
                         contentDescription = "Search Filters",
-                        tint = if (hasActiveFilter) MonochromeColors.PureLight else MonochromeColors.Silver
+                        tint = MonochromeColors.PureLight,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
 
-            // Quick Search Type, Filters & Region Pills Row
+            // Icon + Label Explore Category Tabs with gliding red underline
+            val exploreCategories = listOf(
+                Triple("Trend", Icons.Rounded.LocalFireDepartment, "trending"),
+                Triple("Music", Icons.Rounded.MusicNote, "music"),
+                Triple("Gaming", Icons.Rounded.SportsEsports, "gaming"),
+                Triple("Learning", Icons.Rounded.School, "science coding learning")
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                exploreCategories.forEach { (label, icon, q) ->
+                    val isSelected = state.activeQuery?.equals(q, ignoreCase = true) == true
+                    SlidingUnderlineTabItem(
+                        label = label,
+                        icon = icon,
+                        selected = isSelected,
+                        onClick = {
+                            focusManager.clearFocus()
+                            onSubmit(q)
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            // Inline Concept Dropdown Triggers: Date/Type & Sort by & Region
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(18.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                MonochromeGlassPill(
-                    label = if (hasActiveFilter) "Filters On" else "Filters",
-                    icon = Icons.Rounded.Tune,
-                    selected = hasActiveFilter,
-                    onClick = { showFilterDialog = true }
-                )
-                MonochromeGlassPill(
-                    label = "Region: $currentRegionCode",
-                    icon = Icons.Rounded.Public,
-                    selected = currentRegionCode != "US",
-                    onClick = { showFilterDialog = true }
-                )
-                SearchTypeFilter.entries.forEach { tf ->
-                    MonochromeGlassPill(
-                        label = tf.label,
-                        selected = state.typeFilter == tf,
-                        onClick = { onSelectTypeFilter(tf) }
+                Row(
+                    modifier = Modifier.clickable { showFilterDialog = true },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = "Type : ${state.typeFilter.label}",
+                        style = MaterialTheme.typography.labelLarge.copy(color = MonochromeColors.PureLight)
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = MonochromeColors.Silver,
+                        modifier = Modifier.size(16.dp)
                     )
                 }
-                if (state.durationFilter != SearchDurationFilter.ANY) {
-                    MonochromeGlassPill(
-                        label = state.durationFilter.label,
-                        selected = true,
-                        onClick = { showFilterDialog = true }
+                Row(
+                    modifier = Modifier.clickable { showFilterDialog = true },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = "Sort by : ${state.sortFilter.label}",
+                        style = MaterialTheme.typography.labelLarge.copy(color = MonochromeColors.PureLight)
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = MonochromeColors.Silver,
+                        modifier = Modifier.size(16.dp)
                     )
                 }
-                if (state.sortFilter != SearchSortFilter.RELEVANCE) {
-                    MonochromeGlassPill(
-                        label = state.sortFilter.label,
-                        selected = true,
-                        onClick = { showFilterDialog = true }
+                Row(
+                    modifier = Modifier.clickable { showFilterDialog = true },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Public,
+                        contentDescription = null,
+                        tint = MonochromeColors.Silver,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = currentRegionCode,
+                        style = MaterialTheme.typography.labelLarge.copy(color = MonochromeColors.Silver)
                     )
                 }
             }
@@ -420,11 +505,10 @@ fun SearchScreen(
                     }
 
                     items(state.videos, key = { "search_video_${it.url}" }) { video ->
-                        VideoFeedCard(
+                        CompactVideoRow(
                             video = video,
                             onClick = { onVideoClick(video.url) },
-                            onChannelClick = { onChannelClick(video.channelUrl) },
-                            onSaveToPlaylist = onSaveToPlaylist?.let { cb -> { cb(video) } }
+                            onMoreClick = onSaveToPlaylist?.let { cb -> { cb(video) } }
                         )
                     }
 

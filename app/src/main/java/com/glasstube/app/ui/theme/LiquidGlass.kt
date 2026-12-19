@@ -69,39 +69,11 @@ private val CrispElevatedBrush = Brush.verticalGradient(
  */
 @Composable
 fun AmbientMonochromeBackdrop(modifier: Modifier = Modifier) {
-    val cfg = LocalGlassConfig.current
-    if (cfg.isMinimal || (cfg.frostedBlurDp < 0.5f && cfg.refractionLevel < 0.05f)) {
-        Box(
-            modifier = modifier
-                .fillMaxSize()
-                .background(MonochromeColors.Obsidian)
-        )
-        return
-    }
-    Canvas(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(MonochromeColors.Obsidian)
-    ) {
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(Color(0x14FFFFFF), Color.Transparent),
-                center = Offset(size.width * 0.18f, size.height * 0.08f),
-                radius = size.width * 0.72f
-            ),
-            radius = size.width * 0.72f,
-            center = Offset(size.width * 0.18f, size.height * 0.08f)
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(Color(0x0CFFFFFF), Color.Transparent),
-                center = Offset(size.width * 0.85f, size.height * 0.55f),
-                radius = size.width * 0.60f
-            ),
-            radius = size.width * 0.60f,
-            center = Offset(size.width * 0.85f, size.height * 0.55f)
-        )
-    }
+    )
 }
 
 /**
@@ -209,16 +181,13 @@ fun FrostedGlassCard(
     onClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val cfg = LocalGlassConfig.current
-    val bgBrush = if (cfg.isMinimal) {
-        Brush.verticalGradient(listOf(Color(0xFF101014), Color(0xFF0C0C10)))
-    } else {
-        CrispElevatedBrush
-    }
+    val bgBrush = Brush.verticalGradient(
+        listOf(MonochromeColors.Graphite, Color(0xFF1E1E1E))
+    )
     val base = modifier
         .clip(shape)
         .background(bgBrush)
-        .border(0.75.dp, MonochromeColors.SpecularMid, shape)
+        .border(0.75.dp, MonochromeColors.BorderHairline, shape)
     val finalMod = if (onClick != null) base.clickable(onClick = onClick) else base
     Box(modifier = finalMod, content = content)
 }
@@ -236,17 +205,17 @@ fun MonochromeGlassPill(
     onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(50)
-    val fill = if (selected) MonochromeColors.PureLight else Color(0xFF1A1A20)
-    val textColor = if (selected) MonochromeColors.Obsidian else MonochromeColors.PureLight
-    val borderColor = if (selected) Color.Transparent else Color(0x1FFFFFFF)
+    val fill = if (selected) MonochromeColors.Smoke else Color.Transparent
+    val textColor = if (selected) MonochromeColors.PureLight else MonochromeColors.Silver
+    val borderColor = if (selected) MonochromeColors.BorderHairline else Color.Transparent
 
     Row(
         modifier = modifier
             .clip(shape)
             .background(fill)
-            .border(0.6.dp, borderColor, shape)
+            .border(if (selected) 0.8.dp else 0.dp, borderColor, shape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 13.dp, vertical = 8.dp),
+            .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (icon != null) {

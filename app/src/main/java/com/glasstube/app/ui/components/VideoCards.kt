@@ -1,7 +1,6 @@
 package com.glasstube.app.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,9 +17,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.PlaylistAdd
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -46,8 +44,9 @@ import com.glasstube.app.ui.theme.MonochromeColors
 import com.glasstube.app.util.Formatters
 
 /**
- * YouTube-style feed video item: crisp rounded 16:9 thumbnail with natural colors,
- * resolved YouTube channel icon badge, metadata below, and hairline divider.
+ * Full-width Home video card matching the YouTube Redesign Concept:
+ * Rounded 18dp notched thumbnail with bottom-right red play triangle, optional top-left red "Live" pill,
+ * zero duration badge, zero card background box or divider lines, crisp avatar + title + muted metadata + kebab menu.
  */
 @Composable
 fun VideoFeedCard(
@@ -73,56 +72,29 @@ fun VideoFeedCard(
         modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 2.dp)
-                .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(12.dp))
-                .background(MonochromeColors.Graphite)
-        ) {
-            AsyncImage(
-                model = video.thumbnailUrl,
-                contentDescription = video.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-            val badgeText = if (video.isLive) "LIVE" else Formatters.formatDuration(video.durationSeconds)
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(8.dp)
-                    .background(
-                        color = if (video.isLive) Color(0xE6CC1818) else Color(0xCC000000),
-                        shape = RoundedCornerShape(6.dp)
-                    )
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = badgeText,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        color = MonochromeColors.PureLight,
-                        fontWeight = if (video.isLive) FontWeight.Bold else FontWeight.Medium
-                    )
-                )
-            }
-        }
+        NotchedVideoThumbnail(
+            thumbnailUrl = video.thumbnailUrl,
+            contentDescription = video.title,
+            isLive = video.isLive,
+            cornerRadius = 18.dp,
+            notchDiameter = 40.dp,
+            playIconSize = 15.dp,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
 
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.Top
         ) {
             Box(
                 modifier = Modifier
                     .size(38.dp)
                     .clip(CircleShape)
-                    .background(MonochromeColors.Smoke)
-                    .border(1.dp, MonochromeColors.SpecularMid, CircleShape)
+                    .background(MonochromeColors.Graphite)
                     .clickable(onClick = onChannelClick),
                 contentAlignment = Alignment.Center
             ) {
@@ -159,11 +131,11 @@ fun VideoFeedCard(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = video.title,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(3.dp))
                 val metaParts = buildList {
                     if (video.channelName.isNotBlank()) add(video.channelName)
                     if (video.viewCount > 0L) add(Formatters.formatCompactCount(video.viewCount, "views"))
@@ -180,10 +152,10 @@ fun VideoFeedCard(
             if (onSaveToPlaylist != null) {
                 IconButton(
                     onClick = onSaveToPlaylist,
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier.size(32.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.PlaylistAdd,
+                        imageVector = Icons.Rounded.MoreVert,
                         contentDescription = "Save to playlist",
                         tint = MonochromeColors.Silver,
                         modifier = Modifier.size(20.dp)
@@ -191,93 +163,109 @@ fun VideoFeedCard(
                 }
             }
         }
-
-        HorizontalDivider(
-            thickness = 0.8.dp,
-            color = MonochromeColors.SpecularDim
-        )
     }
 }
 
+/**
+ * Horizontal compact video card used across Explore/Search, Channel Profile, and Player "Maybe you like that".
+ * Retains the signature notched bottom-right red play triangle.
+ */
 @Composable
 fun CompactVideoRow(
     video: VideoItem,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showChannelAvatar: Boolean = false,
+    onMoreClick: (() -> Unit)? = null
 ) {
-    Column(
+    Row(
         modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.Top
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
+        NotchedVideoThumbnail(
+            thumbnailUrl = video.thumbnailUrl,
+            contentDescription = video.title,
+            isLive = video.isLive,
+            cornerRadius = 14.dp,
+            notchDiameter = 30.dp,
+            playIconSize = 11.dp,
+            modifier = Modifier.width(156.dp)
+        )
+
+        Spacer(modifier = Modifier.width(12.dp))
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .width(148.dp)
-                    .aspectRatio(16f / 9f)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MonochromeColors.Smoke)
-            ) {
-                AsyncImage(
-                    model = video.thumbnailUrl,
-                    contentDescription = video.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-                val badge = if (video.isLive) "LIVE" else Formatters.formatDuration(video.durationSeconds)
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(4.dp)
-                        .background(Color(0xCC000000), RoundedCornerShape(4.dp))
-                        .padding(horizontal = 5.dp, vertical = 2.dp)
+            Text(
+                text = video.title,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    color = MonochromeColors.PureLight
+                ),
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            if (showChannelAvatar && video.channelName.isNotBlank()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    if (video.channelAvatarUrl.isNotBlank()) {
+                        AsyncImage(
+                            model = video.channelAvatarUrl,
+                            contentDescription = video.channelName,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .background(MonochromeColors.Graphite)
+                        )
+                    }
                     Text(
-                        text = badge,
-                        style = MaterialTheme.typography.labelSmall.copy(color = MonochromeColors.PureLight)
+                        text = video.channelName,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MonochromeColors.Silver,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.width(12.dp))
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.Center
-            ) {
+            val metaParts = buildList {
+                if (!showChannelAvatar && video.channelName.isNotBlank()) add(video.channelName)
+                if (video.viewCount > 0L) add(Formatters.formatCompactCount(video.viewCount, "views"))
+                if (video.uploadedText.isNotBlank()) add(video.uploadedText)
+            }
+            if (metaParts.isNotEmpty()) {
                 Text(
-                    text = video.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = video.channelName,
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = metaParts.joinToString(" • "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MonochromeColors.Silver,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                val views = if (video.viewCount > 0L) {
-                    Formatters.formatCompactCount(video.viewCount, "views")
-                } else ""
-                if (views.isNotBlank()) {
-                    Text(
-                        text = views,
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1
-                    )
-                }
             }
         }
 
-        HorizontalDivider(
-            thickness = 0.8.dp,
-            color = MonochromeColors.SpecularDim
-        )
+        if (onMoreClick != null) {
+            IconButton(
+                onClick = onMoreClick,
+                modifier = Modifier.size(28.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.MoreVert,
+                    contentDescription = "Options",
+                    tint = MonochromeColors.Silver,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
     }
 }
 
@@ -287,83 +275,102 @@ fun ChannelResultCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(
+    Row(
         modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Box(
+            modifier = Modifier
+                .size(50.dp)
+                .clip(CircleShape)
+                .background(MonochromeColors.Graphite),
+            contentAlignment = Alignment.Center
         ) {
-            AsyncImage(
-                model = channel.avatarUrl,
-                contentDescription = channel.name,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .size(52.dp)
-                    .clip(CircleShape)
-                    .background(MonochromeColors.Smoke)
-                    .border(1.dp, MonochromeColors.SpecularMid, CircleShape)
-            )
-            Spacer(modifier = Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f)) {
+            if (channel.avatarUrl.isNotBlank()) {
+                AsyncImage(
+                    model = channel.avatarUrl,
+                    contentDescription = channel.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.Person,
+                    contentDescription = null,
+                    tint = MonochromeColors.Silver
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
                 Text(
                     text = channel.name,
                     style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                val subs = if (channel.subscriberCount >= 0L) {
-                    Formatters.formatCompactCount(channel.subscriberCount, "subscribers")
-                } else "Channel"
-                Text(
-                    text = subs,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1
-                )
+                VerifiedBadge(size = 13.dp)
             }
+            val subs = if (channel.subscriberCount >= 0L) {
+                Formatters.formatCompactCount(channel.subscriberCount, "subscribers")
+            } else "Channel"
+            Text(
+                text = subs,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1
+            )
         }
-
-        HorizontalDivider(
-            thickness = 0.8.dp,
-            color = MonochromeColors.SpecularDim
-        )
     }
 }
 
 @Composable
 fun LoadingGlassSkeleton(modifier: Modifier = Modifier) {
-    Column(modifier = modifier.fillMaxWidth()) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 2.dp)
                 .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color(0xFF121216))
+                .clip(RoundedCornerShape(18.dp))
+                .background(MonochromeColors.Graphite)
         )
-        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+        Spacer(modifier = Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(0.82f)
-                    .height(16.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(MonochromeColors.GlassFillMid)
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(MonochromeColors.Graphite)
             )
-            Spacer(modifier = Modifier.height(8.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(0.48f)
-                    .height(12.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(MonochromeColors.GlassFillLow)
-            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.78f)
+                        .height(14.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(MonochromeColors.Smoke)
+                )
+                Spacer(modifier = Modifier.height(7.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.45f)
+                        .height(11.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(MonochromeColors.Graphite)
+                )
+            }
         }
-        HorizontalDivider(
-            thickness = 0.8.dp,
-            color = MonochromeColors.SpecularDim
-        )
     }
 }
 
@@ -377,9 +384,8 @@ fun ShortThumbnailCard(
         modifier = modifier
             .width(132.dp)
             .aspectRatio(9f / 16f)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(MonochromeColors.Graphite)
-            .border(0.8.dp, MonochromeColors.SpecularMid, RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
     ) {
         AsyncImage(
@@ -400,15 +406,16 @@ fun ShortThumbnailCard(
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(7.dp)
-                .background(Color(0xB8000000), RoundedCornerShape(6.dp))
+                .padding(8.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(MonochromeColors.LiveAccent)
                 .padding(horizontal = 6.dp, vertical = 2.dp)
         ) {
             Text(
                 text = "SHORT",
                 style = MaterialTheme.typography.labelSmall.copy(
                     color = MonochromeColors.PureLight,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.Bold
                 )
             )
         }
@@ -416,7 +423,7 @@ fun ShortThumbnailCard(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
-                .padding(8.dp)
+                .padding(10.dp)
         ) {
             Text(
                 text = short.title,
@@ -428,10 +435,10 @@ fun ShortThumbnailCard(
                 overflow = TextOverflow.Ellipsis
             )
             if (short.channelName.isNotBlank()) {
-                Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = short.channelName,
-                    style = MaterialTheme.typography.labelSmall.copy(color = MonochromeColors.Silver),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MonochromeColors.Silver,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )

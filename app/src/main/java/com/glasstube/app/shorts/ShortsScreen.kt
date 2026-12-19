@@ -27,12 +27,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
@@ -111,6 +113,8 @@ fun ShortsScreen(
     onOpenChannel: (String) -> Unit,
     onOpenComments: (String) -> Unit,
     onSaveToPlaylist: (VideoItem) -> Unit,
+    onBack: () -> Unit = {},
+    onOpenSearch: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -519,21 +523,62 @@ fun ShortsScreen(
                                 )
                         )
 
-                        // Top header badge
+                        // Concept Shorts Top Header: <  [Following | For you]  Search
+                        var activeShortsSegment by remember { mutableStateOf(1) }
                         Row(
                             modifier = Modifier
-                                .align(Alignment.TopStart)
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
                                 .statusBarsPadding()
-                                .padding(start = 74.dp, top = 16.dp),
+                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "Shorts",
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    color = MonochromeColors.PureLight
+                            IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = Color.White
                                 )
-                            )
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(Color(0x99242424))
+                                    .padding(3.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                listOf("Following", "For you").forEachIndexed { idx, label ->
+                                    val selected = activeShortsSegment == idx
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(if (selected) MonochromeColors.LiveAccent else Color.Transparent)
+                                            .clickable {
+                                                activeShortsSegment = idx
+                                                onRefresh()
+                                            }
+                                            .padding(horizontal = 16.dp, vertical = 7.dp)
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                color = if (selected) Color.White else Color(0xFFD0D0D0),
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+
+                            IconButton(onClick = onOpenSearch, modifier = Modifier.size(40.dp)) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = "Search",
+                                    tint = Color.White
+                                )
+                            }
                         }
 
                         if (isSettledPage && !isScrolling && (isResolvingCurrent || (isBufferingVideo && !revealVideoThrough))) {

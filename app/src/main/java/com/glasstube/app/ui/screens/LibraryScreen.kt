@@ -497,7 +497,7 @@ private fun HistoryCarouselCard(
                         modifier = Modifier
                             .fillMaxHeight()
                             .fillMaxWidth(progress)
-                            .background(MonochromeColors.PureLight)
+                            .background(MonochromeColors.LiveAccent)
                     )
                 }
             }
@@ -737,7 +737,7 @@ private fun HistoryItemRow(
                             modifier = Modifier
                                 .fillMaxHeight()
                                 .fillMaxWidth(progress)
-                                .background(MonochromeColors.PureLight)
+                                .background(MonochromeColors.LiveAccent)
                         )
                     }
                 }
