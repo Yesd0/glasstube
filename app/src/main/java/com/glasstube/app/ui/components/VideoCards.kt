@@ -28,6 +28,8 @@ import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.ThumbUp
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -44,6 +46,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.glasstube.app.data.extractor.ChannelAvatarCache
 import com.glasstube.app.data.extractor.ChannelSearchItem
@@ -53,11 +56,12 @@ import com.glasstube.app.ui.theme.MonochromeColors
 import com.glasstube.app.util.Formatters
 
 /**
- * Clean blueprint + YouTube reference feed video card:
- * - Rounded 14dp natural-color 16:9 thumbnail with dark MM:SS pill (or red LIVE badge)
- * - Optional red watched progress line along bottom of thumbnail
- * - Below thumbnail: Circular channel logo (left), bold title, "Channel  ▷ 2.3M  4 days ago" metadata,
- *   plus subtle quick-action icons (Like, Save, More) mirroring the reference screenshot.
+ * Exact match to the user's real YouTube reference screenshots (Photo 12.43.34.jpg & Photo 12.09.23.jpg):
+ * - Full-bleed edge-to-edge sharp rectangular 16:9 thumbnail (natural color, no rounded corners)
+ * - Dark bottom-right duration pill (or red LIVE badge) + optional red resume progress bar & dot
+ * - Full-width bold video title directly below the thumbnail
+ * - Below the title: circular channel logo (with LIVE ring badge when live), @channel + "▷ views  time ago",
+ *   and right-side quick actions (Like, Comments, Bookmark/Save, More)
  */
 @Composable
 fun VideoFeedCard(
@@ -66,8 +70,10 @@ fun VideoFeedCard(
     onChannelClick: () -> Unit,
     modifier: Modifier = Modifier,
     watchedProgress: Float = 0f,
-    showQuickActions: Boolean = false,
+    isLiked: Boolean = false,
+    showQuickActions: Boolean = true,
     onLikeClick: (() -> Unit)? = null,
+    onCommentClick: (() -> Unit)? = null,
     onSaveToPlaylist: (() -> Unit)? = null
 ) {
     val resolvedAvatar by produceState(
@@ -82,19 +88,23 @@ fun VideoFeedCard(
         }
     }
 
+    val channelHandle = video.channelName.trim().let { raw ->
+        if (raw.isBlank()) ""
+        else if (raw.startsWith("@")) raw
+        else "@${raw.replace(" ", "")}"
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .background(MonochromeColors.Obsidian)
             .clickable(onClick = onClick)
-            .padding(bottom = 18.dp)
     ) {
-        // Rounded 14dp natural-color thumbnail
+        // Full-bleed edge-to-edge sharp rectangular 16:9 thumbnail
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp)
                 .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(14.dp))
                 .background(MonochromeColors.Graphite)
         ) {
             AsyncImage(
@@ -110,8 +120,8 @@ fun VideoFeedCard(
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(8.dp)
-                        .clip(RoundedCornerShape(6.dp))
+                        .padding(horizontal = 8.dp, vertical = 8.dp)
+                        .clip(RoundedCornerShape(5.dp))
                         .background(if (video.isLive) MonochromeColors.LiveAccent else Color(0xCC000000))
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
@@ -119,7 +129,8 @@ fun VideoFeedCard(
                         text = badgeText,
                         style = MaterialTheme.typography.labelSmall.copy(
                             color = Color.White,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.sp
                         )
                     )
                 }
@@ -143,74 +154,116 @@ fun VideoFeedCard(
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        // Row 1: Full-width bold title directly below the thumbnail
+        Text(
+            text = video.title,
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 15.5.sp,
+                lineHeight = 21.sp,
+                color = Color.White
+            ),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 14.dp, top = 11.dp)
+        )
 
-        // Metadata Row: Channel logo + Title + "Channel • ▷ views • time ago"
+        // Row 2: Avatar + (@handle / ▷ views  time ago) + Quick Actions (Like, Chat, Save, More)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.Top
+                .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(MonochromeColors.Graphite)
+                    .size(if (video.isLive) 40.dp else 36.dp)
                     .clickable(onClick = onChannelClick),
                 contentAlignment = Alignment.Center
             ) {
-                if (resolvedAvatar.isNotBlank()) {
-                    AsyncImage(
-                        model = resolvedAvatar,
-                        contentDescription = video.channelName,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    val initial = video.channelName.trim().firstOrNull()?.uppercaseChar()?.toString()
-                    if (!initial.isNullOrBlank()) {
-                        Text(
-                            text = initial,
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                color = MonochromeColors.PureLight,
-                                fontWeight = FontWeight.Bold
-                            )
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(MonochromeColors.Graphite)
+                        .then(
+                            if (video.isLive) {
+                                Modifier.border(1.8.dp, MonochromeColors.LiveAccent, CircleShape)
+                            } else Modifier
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (resolvedAvatar.isNotBlank()) {
+                        AsyncImage(
+                            model = resolvedAvatar,
+                            contentDescription = video.channelName,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
                         )
                     } else {
-                        Icon(
-                            imageVector = Icons.Rounded.Person,
-                            contentDescription = null,
-                            tint = MonochromeColors.Silver,
-                            modifier = Modifier.size(18.dp)
+                        val initial = video.channelName.trim().firstOrNull()?.uppercaseChar()?.toString()
+                        if (!initial.isNullOrBlank()) {
+                            Text(
+                                text = initial,
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    color = MonochromeColors.PureLight,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Person,
+                                contentDescription = null,
+                                tint = MonochromeColors.Silver,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+                if (video.isLive) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(MonochromeColors.LiveAccent)
+                            .padding(horizontal = 3.dp, vertical = 0.5.dp)
+                    ) {
+                        Text(
+                            text = "LIVE",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = Color.White,
+                                fontSize = 7.sp,
+                                fontWeight = FontWeight.Bold,
+                                lineHeight = 8.sp
+                            )
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(10.dp))
 
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = video.title,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(3.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                if (channelHandle.isNotBlank()) {
+                    Text(
+                        text = channelHandle,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            color = MonochromeColors.Silver,
+                            fontSize = 12.5.sp
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (video.channelName.isNotBlank()) {
-                        Text(
-                            text = video.channelName,
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                    }
                     if (video.viewCount > 0L) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -224,7 +277,10 @@ fun VideoFeedCard(
                             )
                             Text(
                                 text = Formatters.formatCompactCount(video.viewCount, "").trim(),
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = MonochromeColors.Silver,
+                                    fontSize = 12.sp
+                                ),
                                 maxLines = 1
                             )
                         }
@@ -232,8 +288,12 @@ fun VideoFeedCard(
                     if (video.uploadedText.isNotBlank()) {
                         Text(
                             text = video.uploadedText,
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = MonochromeColors.Silver,
+                                fontSize = 12.sp
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -242,17 +302,27 @@ fun VideoFeedCard(
             if (showQuickActions) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (onLikeClick != null) {
-                        IconButton(onClick = onLikeClick, modifier = Modifier.size(30.dp)) {
+                        IconButton(onClick = onLikeClick, modifier = Modifier.size(34.dp)) {
                             Icon(
-                                imageVector = Icons.Outlined.ThumbUp,
+                                imageVector = if (isLiked) Icons.Rounded.ThumbUp else Icons.Outlined.ThumbUp,
                                 contentDescription = "Like",
+                                tint = if (isLiked) Color.White else MonochromeColors.Silver,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    if (onCommentClick != null) {
+                        IconButton(onClick = onCommentClick, modifier = Modifier.size(34.dp)) {
+                            Icon(
+                                imageVector = Icons.Outlined.ChatBubbleOutline,
+                                contentDescription = "Comments",
                                 tint = MonochromeColors.Silver,
                                 modifier = Modifier.size(17.dp)
                             )
                         }
                     }
                     if (onSaveToPlaylist != null) {
-                        IconButton(onClick = onSaveToPlaylist, modifier = Modifier.size(30.dp)) {
+                        IconButton(onClick = onSaveToPlaylist, modifier = Modifier.size(34.dp)) {
                             Icon(
                                 imageVector = Icons.Outlined.BookmarkBorder,
                                 contentDescription = "Save",
@@ -261,9 +331,19 @@ fun VideoFeedCard(
                             )
                         }
                     }
+                    if (onSaveToPlaylist != null) {
+                        IconButton(onClick = onSaveToPlaylist, modifier = Modifier.size(32.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreHoriz,
+                                contentDescription = "More",
+                                tint = MonochromeColors.Silver,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
                 }
             } else if (onSaveToPlaylist != null) {
-                IconButton(onClick = onSaveToPlaylist, modifier = Modifier.size(32.dp)) {
+                IconButton(onClick = onSaveToPlaylist, modifier = Modifier.size(34.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.MoreHoriz,
                         contentDescription = "Save to playlist",
@@ -273,6 +353,9 @@ fun VideoFeedCard(
                 }
             }
         }
+
+        // Crisp subtle hairline divider separating feed videos (matching reference feed)
+        HorizontalDivider(thickness = 0.75.dp, color = Color(0xFF1F1F1F))
     }
 }
 

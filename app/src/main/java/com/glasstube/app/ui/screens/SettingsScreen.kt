@@ -298,7 +298,7 @@ fun SettingsScreen(
                     )
 
                     SettingSliderRow(
-                        label = "Edge Refraction",
+                        label = "Glass Rim & Sheen",
                         valueText = if (refractionDraft < 0.05f) "Off" else "${(refractionDraft * 100).roundToInt()}%",
                         value = refractionDraft,
                         valueRange = 0f..1.4f,

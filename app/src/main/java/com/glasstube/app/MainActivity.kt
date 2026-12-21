@@ -43,6 +43,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -60,11 +62,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.PeopleOutline
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Subscriptions
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -85,15 +90,25 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -370,7 +385,7 @@ private fun GlassTubeRoot(
 
             val statusTopPad = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
             val hasMiniPlayer = playerState.hasActiveSession && !playerState.isExpanded
-            val bottomPad = if (hasMiniPlayer) 168.dp else 104.dp
+            val bottomPad = if (hasMiniPlayer) 132.dp else 94.dp
             val activeAvatar = if (accountState.youtubeAccount.isConnected && accountState.youtubeAccount.avatarUrl.isNotBlank()) {
                 accountState.youtubeAccount.avatarUrl
             } else {
@@ -400,6 +415,12 @@ private fun GlassTubeRoot(
                         onShortClick = viewModel::openShortFromFeed,
                         onChannelClick = viewModel::openChannel,
                         listState = homeListState,
+                        likedVideoUrls = likedVideoUrls,
+                        onLikeVideo = viewModel::toggleLikeVideo,
+                        onCommentVideo = { url ->
+                            viewModel.playVideo(url)
+                            viewModel.setCommentsExpanded(true)
+                        },
                         onSaveToPlaylist = viewModel::openSaveToPlaylist
                     )
                 }
@@ -484,7 +505,7 @@ private fun GlassTubeRoot(
             !(searchState.isOpen && isImeVisible) &&
             !isFullModalOpen
         val hasMiniPlayer = playerState.hasActiveSession && !playerState.isExpanded
-        val miniPlayerExtraBottom = if (hasMiniPlayer) 86.dp else 0.dp
+        val miniPlayerExtraBottom = if (hasMiniPlayer) 42.dp else 0.dp
         val searchBottomPadding = (if (showBottomDock) 92.dp else 0.dp) + miniPlayerExtraBottom
 
         // Search Page Overlay (feeds searchHazeState so the glass bottom bar & mini-player blur real search results)
@@ -975,10 +996,78 @@ private fun AccountCircleButton(
 }
 
 /**
- * Exact implementation of the user's paper blueprint:
- * - "vidio playing in bg": sleek frosted-glass mini-player capsule peeking directly above/attached to the dock
- * - "Dock in glass": rounded floating glass pill bar with 4 crisp tabs (Home, Shorts, Subscriptions, Profile)
+ * Exact implementation of the user's paper drawing (Photo 12.49.58.jpg & 12.41.42.jpg):
+ * A single continuous rounded-rectangle frosted glass dock (NOT fully circular pill ends!)
+ * with a small compact beveled trapezoid shape rising seamlessly from top-center when a video
+ * is playing in the background. Zero seam, zero double border, zero rectangle line artifact.
  */
+private class DockedMiniTabBarShape(
+    private val cornerRadius: Dp = 18.dp,
+    private val tabHeight: Dp = 0.dp,
+    private val tabBaseWidthFraction: Float = 0.68f,
+    private val tabSlope: Dp = 14.dp,
+    private val tabTopRadius: Dp = 9.dp,
+    private val shoulderRadius: Dp = 6.dp
+) : Shape {
+    override fun createOutline(
+        size: Size,
+        layoutDirection: LayoutDirection,
+        density: Density
+    ): Outline = with(density) {
+        val w = size.width
+        val h = size.height
+        val tH = tabHeight.toPx().coerceIn(0f, (h * 0.5f).coerceAtLeast(0f))
+        val dockH = (h - tH).coerceAtLeast(1f)
+        val cR = cornerRadius.toPx().coerceAtMost(minOf(w, dockH) * 0.44f)
+
+        if (tH <= 1f) {
+            return@with Outline.Rounded(
+                RoundRect(Rect(0f, 0f, w, h), CornerRadius(cR, cR))
+            )
+        }
+
+        val baseTopY = tH
+        val baseW = (w * tabBaseWidthFraction).coerceIn(120f, (w - cR * 2f - 8f).coerceAtLeast(120f))
+        val baseLeft = (w - baseW) / 2f
+        val baseRight = baseLeft + baseW
+        val slopePx = tabSlope.toPx().coerceAtMost(baseW * 0.14f)
+        val topLeft = baseLeft + slopePx
+        val topRight = baseRight - slopePx
+        val topR = tabTopRadius.toPx().coerceAtMost(minOf(tH * 0.42f, (topRight - topLeft) * 0.25f))
+        val sR = shoulderRadius.toPx().coerceAtMost(((baseLeft - cR) * 0.6f).coerceAtLeast(2f))
+
+        val path = Path().apply {
+            moveTo(0f, h - cR)
+            lineTo(0f, baseTopY + cR)
+            quadraticTo(0f, baseTopY, cR, baseTopY)
+
+            // Left shoulder seamlessly rising into the compact trapezoid top shape
+            lineTo(baseLeft - sR, baseTopY)
+            quadraticTo(baseLeft, baseTopY, baseLeft + slopePx * 0.22f, baseTopY - tH * 0.22f)
+            lineTo(topLeft - slopePx * 0.18f, tH * 0.18f)
+            quadraticTo(topLeft, 0f, topLeft + topR, 0f)
+
+            // Flat top edge of mini-player trapezoid
+            lineTo(topRight - topR, 0f)
+
+            // Right angled flank curving down cleanly onto the dock top edge
+            quadraticTo(topRight, 0f, topRight + slopePx * 0.18f, tH * 0.18f)
+            lineTo(baseRight - slopePx * 0.22f, baseTopY - tH * 0.22f)
+            quadraticTo(baseRight, baseTopY, baseRight + sR, baseTopY)
+
+            // Rounded-rectangle dock perimeter (soft rounded corners, not fully circular)
+            lineTo(w - cR, baseTopY)
+            quadraticTo(w, baseTopY, w, baseTopY + cR)
+            lineTo(w, h - cR)
+            quadraticTo(w, h, w - cR, h)
+            lineTo(cR, h)
+            quadraticTo(0f, h, 0f, h - cR)
+            close()
+        }
+        Outline.Generic(path)
+    }
+}
+
 @Composable
 private fun BlueprintFloatingGlassDock(
     selectedTab: AppTab,
@@ -996,48 +1085,151 @@ private fun BlueprintFloatingGlassDock(
     onClosePlayer: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val animatedTabHeight by animateDpAsState(
+        targetValue = if (hasMiniPlayer) 38.dp else 0.dp,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "dockMiniTabHeight"
+    )
+    val dockShape = remember(animatedTabHeight) {
+        DockedMiniTabBarShape(
+            cornerRadius = 18.dp,
+            tabHeight = animatedTabHeight,
+            tabBaseWidthFraction = 0.68f,
+            tabSlope = 14.dp,
+            tabTopRadius = 9.dp,
+            shoulderRadius = 6.dp
+        )
+    }
+    val progress = if (playerState.durationMs > 0L) {
+        (playerState.positionMs.toFloat() / playerState.durationMs.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+
     Column(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .liquidGlassOverlay(
+                hazeState = hazeState,
+                shape = dockShape,
+                borderWidth = 0.9.dp
+            ),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Attached background-video-playing pill protruding softly above the floating glass dock
-        AnimatedVisibility(
-            visible = hasMiniPlayer,
-            enter = slideInVertically { it / 2 } + fadeIn(tween(180)),
-            exit = slideOutVertically { it / 2 } + fadeOut(tween(140))
-        ) {
+        // Compact centered background-video-playing shape fused right on top of the dock
+        if (animatedTabHeight > 4.dp) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp)
-                    .liquidGlassOverlay(
-                        hazeState = hazeState,
-                        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 6.dp, bottomEnd = 6.dp),
-                        borderWidth = 0.8.dp
-                    )
+                    .fillMaxWidth(0.60f)
+                    .height(animatedTabHeight)
+                    .clickable(enabled = hasMiniPlayer, onClick = onExpandPlayer)
             ) {
-                MiniPlayerCapsule(
-                    state = playerState,
-                    hazeState = hazeState,
-                    onExpand = onExpandPlayer,
-                    onTogglePlayPause = onTogglePlayPause,
-                    onClose = onClosePlayer,
-                    dockedMode = true
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(start = 12.dp, end = 10.dp, top = 2.dp, bottom = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(28.dp)
+                            .aspectRatio(16f / 9f)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color(0xFF1A1A20)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val thumb = playerState.displayThumbnail.ifBlank { playerState.displayChannelAvatar }
+                        if (thumb.isNotBlank()) {
+                            AsyncImage(
+                                model = thumb,
+                                contentDescription = playerState.displayTitle,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = if (playerState.isLoadingStream) "Loading..." else playerState.displayTitle,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    if (playerState.isBuffering || playerState.isLoadingStream) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(15.dp),
+                            strokeWidth = 1.6.dp,
+                            color = MonochromeColors.LiveAccent
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = onTogglePlayPause),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = if (playerState.isPlaying) "Pause" else "Play",
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onClosePlayer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close video",
+                            tint = Color(0xCCFFFFFF),
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+
+                // Subtle red progress hairline along the bottom edge of the compact tab
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth(0.84f)
+                        .height(1.8.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0x33FFFFFF))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(progress)
+                            .background(MonochromeColors.LiveAccent)
+                    )
+                }
             }
         }
 
-        // Floating Glass Pill Dock with 4 Blueprint Tabs: Home | Shorts | Subscriptions | Profile
+        // Main rounded-rectangle Dock Row: Home | Shorts | Subs | Profile
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(62.dp)
-                .liquidGlassOverlay(
-                    hazeState = hazeState,
-                    shape = RoundedCornerShape(32.dp),
-                    borderWidth = 0.9.dp,
-                    edgeRefractionWidth = 16.dp
-                )
                 .padding(horizontal = 10.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically

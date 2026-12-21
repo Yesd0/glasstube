@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -55,8 +56,10 @@ import com.glasstube.app.ui.components.PixcleTubeBrandLogo
 import com.glasstube.app.ui.components.ShortThumbnailCard
 import com.glasstube.app.ui.components.VideoFeedCard
 import com.glasstube.app.ui.theme.FrostedGlassCard
+import com.glasstube.app.ui.theme.GlassActionBox
 import com.glasstube.app.ui.theme.MonochromeColors
 import com.glasstube.app.ui.theme.MonochromeGlassPill
+import dev.chrisbanes.haze.HazeState
 
 /**
  * Home Page directly following the user's paper blueprint:
@@ -85,6 +88,10 @@ fun HomeScreen(
     onChannelClick: (String) -> Unit,
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
+    hazeState: HazeState? = null,
+    likedVideoUrls: Set<String> = emptySet(),
+    onLikeVideo: ((String) -> Unit)? = null,
+    onCommentVideo: ((String) -> Unit)? = null,
     onSaveToPlaylist: ((VideoItem) -> Unit)? = null
 ) {
     val shouldLoadMore by remember {
@@ -108,7 +115,7 @@ fun HomeScreen(
             .background(MonochromeColors.Obsidian),
         contentPadding = PaddingValues(top = topContentPadding, bottom = bottomContentPadding)
     ) {
-        // Blueprint Home Header: [Logo + App Name]  ......  [Search] [Settings]
+        // Blueprint Home Header: [Logo + App Name]  ......  [ Rounded Glass Box: Search | Settings ]
         item(key = "home_blueprint_header") {
             Row(
                 modifier = Modifier
@@ -125,25 +132,36 @@ fun HomeScreen(
                         .padding(horizontal = 2.dp, vertical = 4.dp)
                 )
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                GlassActionBox(
+                    hazeState = hazeState,
+                    shape = RoundedCornerShape(14.dp)
                 ) {
-                    IconButton(onClick = onOpenSearch, modifier = Modifier.size(40.dp)) {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = "Search",
-                            tint = MonochromeColors.PureLight,
-                            modifier = Modifier.size(23.dp)
+                    Row(
+                        modifier = Modifier.height(40.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = onOpenSearch, modifier = Modifier.size(42.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = "Search",
+                                tint = MonochromeColors.PureLight,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .width(0.8.dp)
+                                .height(18.dp)
+                                .background(Color(0x28FFFFFF))
                         )
-                    }
-                    IconButton(onClick = onOpenSettings, modifier = Modifier.size(40.dp)) {
-                        Icon(
-                            imageVector = Icons.Outlined.Settings,
-                            contentDescription = "Settings",
-                            tint = MonochromeColors.PureLight,
-                            modifier = Modifier.size(22.dp)
-                        )
+                        IconButton(onClick = onOpenSettings, modifier = Modifier.size(42.dp)) {
+                            Icon(
+                                imageVector = Icons.Outlined.Settings,
+                                contentDescription = "Settings",
+                                tint = MonochromeColors.PureLight,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -321,8 +339,11 @@ fun HomeScreen(
                 items(firstChunk, key = { "${state.activeFilterKey}_${it.url}" }) { video ->
                     VideoFeedCard(
                         video = video,
+                        isLiked = video.url in likedVideoUrls,
                         onClick = { onVideoClick(video.url) },
                         onChannelClick = { onChannelClick(video.channelUrl) },
+                        onLikeClick = onLikeVideo?.let { cb -> { cb(video.url) } },
+                        onCommentClick = onCommentVideo?.let { cb -> { cb(video.url) } },
                         onSaveToPlaylist = onSaveToPlaylist?.let { cb -> { cb(video) } }
                     )
                 }
@@ -332,7 +353,7 @@ fun HomeScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(bottom = 18.dp),
+                                .padding(top = 14.dp, bottom = 16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Row(
@@ -370,8 +391,11 @@ fun HomeScreen(
                 items(restChunk, key = { "${state.activeFilterKey}_${it.url}" }) { video ->
                     VideoFeedCard(
                         video = video,
+                        isLiked = video.url in likedVideoUrls,
                         onClick = { onVideoClick(video.url) },
                         onChannelClick = { onChannelClick(video.channelUrl) },
+                        onLikeClick = onLikeVideo?.let { cb -> { cb(video.url) } },
+                        onCommentClick = onCommentVideo?.let { cb -> { cb(video.url) } },
                         onSaveToPlaylist = onSaveToPlaylist?.let { cb -> { cb(video) } }
                     )
                 }

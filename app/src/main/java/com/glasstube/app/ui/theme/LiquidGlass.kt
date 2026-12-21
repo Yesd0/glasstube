@@ -1,14 +1,15 @@
 package com.glasstube.app.ui.theme
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -20,52 +21,37 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.glass.GlassOptics
-import dev.chrisbanes.haze.glass.GlassStyle
-import dev.chrisbanes.haze.glass.OpticalSizeValue
-import dev.chrisbanes.haze.glass.RefractionProfile
-import dev.chrisbanes.haze.glass.hazeGlass
+import dev.chrisbanes.haze.blur.HazeBlurStyle
+import dev.chrisbanes.haze.blur.hazeBlur
 
 @Immutable
 data class GlassConfig(
-    val frostedBlurDp: Float = 12f,
-    val opacity: Float = 0.42f,
+    val frostedBlurDp: Float = 24f,
+    val opacity: Float = 0.60f,
     val refractionLevel: Float = 0.35f,
     val isMinimal: Boolean = false
 )
 
 val LocalGlassConfig = compositionLocalOf { GlassConfig() }
 
-private val SubtleBorderBrush = Brush.linearGradient(
-    colors = listOf(
-        Color(0x52FFFFFF),
-        Color(0x14FFFFFF),
-        Color(0x36FFFFFF)
-    )
-)
-
-private val CrispElevatedBrush = Brush.verticalGradient(
-    colors = listOf(
-        Color(0xFF141418),
-        Color(0xFF0E0E12)
-    )
-)
-
 /**
- * Clean OLED Obsidian canvas with ultra-subtle top luminance for depth without visual haze or clutter.
+ * Clean OLED Obsidian canvas.
  */
 @Composable
 fun AmbientMonochromeBackdrop(modifier: Modifier = Modifier) {
@@ -77,15 +63,19 @@ fun AmbientMonochromeBackdrop(modifier: Modifier = Modifier) {
 }
 
 /**
- * Adaptive floating chrome surface supporting:
- *  - Pure OLED Minimal mode (zero blur shader — maximum frame rate & battery)
- *  - Smooth Frosted Glass blur (Haze 2.2.0 hazeBlur with tunable radius + dark tint opacity)
- *  - Liquid Glass optical edge refraction when refractionLevel > 0.05f
+ * Completely rebuilt artifact-free frosted glass modifier:
+ * - Uses Haze 2.2.0 `hazeBlur` (NOT `hazeGlass` with `RefractionProfile.Edge`, which drew an
+ *   internal rectangular seam/line inside rounded & custom shapes).
+ * - Applies true GPU Gaussian blur clipped cleanly to [shape].
+ * - Overlays a smooth translucent frosted tint + delicate top-edge light sheen.
+ * - Draws a single continuous outer rim stroke directly along [shape]'s true outline via
+ *   `drawOutline` so both rounded rectangles AND custom generic silhouettes (like the dock with
+ *   centered mini-tab) render with zero inner rectangle line or seam.
  */
 @Composable
 fun Modifier.liquidGlassOverlay(
     hazeState: HazeState,
-    shape: Shape = RoundedCornerShape(24.dp),
+    shape: Shape = RoundedCornerShape(18.dp),
     borderWidth: Dp = 0.85.dp,
     edgeRefractionWidth: Dp = 14.dp,
     refractionMultiplier: Float? = null,
@@ -93,53 +83,112 @@ fun Modifier.liquidGlassOverlay(
     overrideOpacity: Float? = null
 ): Modifier {
     val cfg = LocalGlassConfig.current
-    val effRefraction = (refractionMultiplier ?: cfg.refractionLevel).coerceIn(0f, 1.4f)
+    val effRimStrength = (refractionMultiplier ?: cfg.refractionLevel).coerceIn(0f, 1.4f)
     val effBlur = (overrideBlurDp ?: cfg.frostedBlurDp).coerceIn(0f, 28f)
-    val effOpacity = (overrideOpacity ?: cfg.opacity).coerceIn(0.05f, 0.94f)
-    val darkTint = Color(0xFF0A0A0E).copy(alpha = effOpacity)
+    val effOpacity = (overrideOpacity ?: cfg.opacity).coerceIn(0.08f, 0.94f)
 
-    val usePureSolid = cfg.isMinimal || (effBlur < 0.8f && effRefraction < 0.06f)
-    if (usePureSolid) {
-        return this
-            .clip(shape)
-            .background(Color(0xFF101014).copy(alpha = effOpacity.coerceAtLeast(0.84f)))
-            .border(width = borderWidth, color = MonochromeColors.SpecularMid, shape = shape)
-    }
+    val usePureSolid = cfg.isMinimal || effBlur < 0.8f
+    val topAlpha = (0.14f + 0.22f * effRimStrength).coerceIn(0.10f, 0.50f)
+    val midAlpha = (0.05f + 0.08f * effRimStrength).coerceIn(0.03f, 0.20f)
+    val botAlpha = (0.10f + 0.16f * effRimStrength).coerceIn(0.07f, 0.36f)
+    val rimWidthDp = (borderWidth.value + effRimStrength * 0.22f).coerceIn(0.55f, 1.4f).dp
 
-    val style = if (effRefraction >= 0.12f) {
-        val safeEdgeWidth = (edgeRefractionWidth * (0.55f + effRefraction * 0.30f)).coerceIn(4.dp, 18.dp)
-        val safeDisplacement = (4.dp + 9.dp * effRefraction).coerceIn(2.dp, 18.dp)
-        val safeStrength = (0.18f + effRefraction * 0.45f).coerceIn(0.15f, 0.88f)
-        GlassStyle.clear.then {
-            tint(darkTint)
-            optics(
-                GlassOptics.clear.copy(
-                    blurRadius = OpticalSizeValue.Fixed(effBlur.dp),
-                    refractionProfile = RefractionProfile.Edge(safeEdgeWidth),
-                    refractionStrength = safeStrength,
-                    refractionDisplacement = safeDisplacement
-                )
-            )
-        }
-    } else {
-        GlassStyle.clear.then {
-            tint(darkTint)
-            optics(
-                GlassOptics.clear.copy(
-                    blurRadius = OpticalSizeValue.Fixed(effBlur.dp),
-                    refractionStrength = 0f,
-                    refractionDisplacement = 0.dp
-                )
-            )
-        }
-    }
-    return this
-        .clip(shape)
-        .hazeGlass(
-            input = HazeInput.Sources(hazeState),
-            style = style
+    val rimBrush = Brush.verticalGradient(
+        colors = listOf(
+            Color.White.copy(alpha = topAlpha),
+            Color.White.copy(alpha = midAlpha),
+            Color.White.copy(alpha = botAlpha)
         )
-        .border(width = borderWidth, brush = SubtleBorderBrush, shape = shape)
+    )
+
+    val sheenBrush = Brush.verticalGradient(
+        colors = listOf(
+            Color.White.copy(alpha = (0.06f + 0.05f * effRimStrength).coerceAtMost(0.14f)),
+            Color.Transparent
+        )
+    )
+
+    val tintColor = if (usePureSolid) {
+        Color(0xFF141418).copy(alpha = effOpacity.coerceAtLeast(0.88f))
+    } else {
+        Color(0xFF101015).copy(alpha = effOpacity)
+    }
+
+    val blurStyle = remember(effBlur) {
+        HazeBlurStyle {
+            blurRadius(effBlur.dp)
+        }
+    }
+
+    val base = this
+        .clip(shape)
+        .let { m ->
+            if (usePureSolid) {
+                m.background(tintColor)
+            } else {
+                m.hazeBlur(
+                    input = HazeInput.Sources(hazeState),
+                    style = blurStyle
+                ).background(tintColor)
+            }
+        }
+        .background(sheenBrush)
+
+    return base.drawWithContent {
+        drawContent()
+        val strokePx = rimWidthDp.toPx()
+        val outline = shape.createOutline(size, layoutDirection, this)
+        drawOutline(
+            outline = outline,
+            brush = rimBrush,
+            style = Stroke(width = strokePx)
+        )
+    }
+}
+
+/**
+ * Clean rounded-corner glass container used for the top-right Search + Settings capsule
+ * directly matching the user's blueprint.
+ */
+@Composable
+fun GlassActionBox(
+    hazeState: HazeState?,
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(14.dp),
+    content: @Composable BoxScope.() -> Unit
+) {
+    val styled = if (hazeState != null) {
+        modifier.liquidGlassOverlay(
+            hazeState = hazeState,
+            shape = shape,
+            borderWidth = 0.85.dp
+        )
+    } else {
+        val cfg = LocalGlassConfig.current
+        val rimAlpha = (0.18f + 0.16f * cfg.refractionLevel).coerceIn(0.14f, 0.42f)
+        val fillBrush = Brush.verticalGradient(
+            colors = listOf(
+                Color(0xFF23232A).copy(alpha = 0.78f),
+                Color(0xFF15151B).copy(alpha = 0.84f)
+            )
+        )
+        val rimBrush = Brush.verticalGradient(
+            colors = listOf(
+                Color.White.copy(alpha = rimAlpha),
+                Color.White.copy(alpha = rimAlpha * 0.35f),
+                Color.White.copy(alpha = rimAlpha * 0.65f)
+            )
+        )
+        modifier
+            .clip(shape)
+            .background(fillBrush)
+            .border(0.85.dp, rimBrush, shape)
+    }
+    Box(
+        modifier = styled,
+        contentAlignment = Alignment.Center,
+        content = content
+    )
 }
 
 /**
@@ -161,7 +210,6 @@ fun ClearGlassCircleButton(
                 hazeState = hazeState,
                 shape = CircleShape,
                 borderWidth = 0.9.dp,
-                edgeRefractionWidth = 12.dp,
                 refractionMultiplier = refractionMultiplier
             )
             .clickable(onClick = onClick),
@@ -172,17 +220,16 @@ fun ClearGlassCircleButton(
 
 /**
  * Clean, high-contrast elevated container for settings groups, dialogs, and empty states.
- * Deliberately uses tonal OLED contrast instead of expensive per-card blur shaders.
  */
 @Composable
 fun FrostedGlassCard(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(20.dp),
+    shape: Shape = RoundedCornerShape(18.dp),
     onClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
     val bgBrush = Brush.verticalGradient(
-        listOf(MonochromeColors.Graphite, Color(0xFF1E1E1E))
+        listOf(MonochromeColors.Graphite, Color(0xFF1C1C20))
     )
     val base = modifier
         .clip(shape)
@@ -193,8 +240,7 @@ fun FrostedGlassCard(
 }
 
 /**
- * Crisp YouTube-style tonal pill chip: high-contrast pure white when selected,
- * calm matte charcoal when idle (less visual noise than glass borders everywhere).
+ * Crisp tonal pill chip: matte charcoal when selected, transparent when idle.
  */
 @Composable
 fun MonochromeGlassPill(

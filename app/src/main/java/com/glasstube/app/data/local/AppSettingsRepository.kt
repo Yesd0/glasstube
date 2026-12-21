@@ -67,33 +67,33 @@ enum class GlassPreset(
     BALANCED(
         id = "balanced",
         label = "Mixed Clean",
-        description = "Crisp OLED surfaces with soft frosted floating bars",
-        blurDp = 12f,
-        opacity = 0.42f,
+        description = "Smooth frosted floating glass with crisp OLED cards",
+        blurDp = 24f,
+        opacity = 0.60f,
         refraction = 0.35f
     ),
     FROSTED(
         id = "frosted",
         label = "Frosted",
-        description = "Strong smooth frosted blur over scrolling media",
-        blurDp = 22f,
-        opacity = 0.56f,
-        refraction = 0.20f
+        description = "Deep ultra-smooth frosted blur over scrolling video",
+        blurDp = 28f,
+        opacity = 0.72f,
+        refraction = 0.15f
     ),
     CLEAR(
         id = "clear",
-        label = "Clear Liquid",
-        description = "Transparent liquid glass with edge light bending",
-        blurDp = 2.5f,
-        opacity = 0.14f,
-        refraction = 0.95f
+        label = "Clear Glass",
+        description = "Lighter translucent glass with crisp specular rim",
+        blurDp = 12f,
+        opacity = 0.36f,
+        refraction = 0.85f
     ),
     MINIMAL(
         id = "minimal",
         label = "Pure OLED",
         description = "Zero blur shader • Maximum speed & battery",
         blurDp = 0f,
-        opacity = 0.88f,
+        opacity = 0.90f,
         refraction = 0.0f
     );
 

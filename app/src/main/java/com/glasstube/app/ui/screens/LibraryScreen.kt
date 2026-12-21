@@ -68,8 +68,10 @@ import com.glasstube.app.data.local.PlaylistEntity
 import com.glasstube.app.data.local.PlaylistItemEntity
 import com.glasstube.app.data.local.WatchHistoryEntity
 import com.glasstube.app.ui.theme.FrostedGlassCard
+import com.glasstube.app.ui.theme.GlassActionBox
 import com.glasstube.app.ui.theme.MonochromeColors
 import com.glasstube.app.util.Formatters
+import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.launch
 
 /**
@@ -105,7 +107,8 @@ fun LibraryScreen(
     onPlayHistoryVideo: (String) -> Unit,
     onDeleteHistoryItem: (String) -> Unit,
     onClearHistory: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    hazeState: HazeState? = null
 ) {
     var expandFullHistory by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
@@ -137,7 +140,7 @@ fun LibraryScreen(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(top = topContentPadding, bottom = bottomContentPadding)
         ) {
-            // Top bar: [Accounts ⌄]  .....  [Search] [Settings]
+            // Top bar: [Accounts ⌄]  .....  [ Rounded Glass Box: Search | Settings ]
             item(key = "profile_top_bar") {
                 Row(
                     modifier = Modifier
@@ -146,49 +149,64 @@ fun LibraryScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(Color(0x28FFFFFF))
-                            .clickable(onClick = onOpenAccount)
-                            .padding(start = 14.dp, end = 10.dp, top = 7.dp, bottom = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    GlassActionBox(
+                        hazeState = hazeState,
+                        shape = RoundedCornerShape(14.dp)
                     ) {
-                        Text(
-                            text = "Accounts",
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                color = Color.White,
-                                fontWeight = FontWeight.Medium
+                        Row(
+                            modifier = Modifier
+                                .height(40.dp)
+                                .clickable(onClick = onOpenAccount)
+                                .padding(start = 14.dp, end = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Accounts",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Medium
+                                )
                             )
-                        )
-                        Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = "Switch account",
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        IconButton(onClick = onOpenSearch, modifier = Modifier.size(40.dp)) {
                             Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = "Search",
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Switch account",
                                 tint = Color.White,
-                                modifier = Modifier.size(23.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
-                        IconButton(onClick = onOpenSettings, modifier = Modifier.size(40.dp)) {
-                            Icon(
-                                imageVector = Icons.Outlined.Settings,
-                                contentDescription = "Settings",
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp)
+                    }
+
+                    GlassActionBox(
+                        hazeState = hazeState,
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.height(40.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(onClick = onOpenSearch, modifier = Modifier.size(42.dp)) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = "Search",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .width(0.8.dp)
+                                    .height(18.dp)
+                                    .background(Color(0x28FFFFFF))
                             )
+                            IconButton(onClick = onOpenSettings, modifier = Modifier.size(42.dp)) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Settings,
+                                    contentDescription = "Settings",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                 }
