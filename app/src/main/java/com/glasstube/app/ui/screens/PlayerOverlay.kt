@@ -154,7 +154,6 @@ import com.glasstube.app.player.PlayerUiState
 import com.glasstube.app.ui.CommentsUiState
 import com.glasstube.app.ui.LiveChatUiState
 import com.glasstube.app.ui.components.CompactVideoRow
-import com.glasstube.app.ui.components.NotchedVideoThumbnail
 import com.glasstube.app.ui.components.SubscribeRedButton
 import com.glasstube.app.ui.components.VerifiedBadge
 import com.glasstube.app.ui.components.VideoFeedCard
@@ -195,7 +194,7 @@ fun MiniPlayerCapsule(
     val containerMod = if (dockedMode) {
         modifier
             .fillMaxWidth()
-            .background(MonochromeColors.Graphite)
+            .background(Color.Transparent)
             .clickable(onClick = onExpand)
     } else {
         modifier
@@ -1430,15 +1429,39 @@ private fun LandscapeUpNextTray(
                         .width(196.dp)
                         .clickable { onPlayVideo(video.url) }
                 ) {
-                    NotchedVideoThumbnail(
-                        thumbnailUrl = video.thumbnailUrl,
-                        contentDescription = video.title,
-                        isLive = video.isLive,
-                        cornerRadius = 12.dp,
-                        notchDiameter = 28.dp,
-                        playIconSize = 11.dp,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(16f / 9f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MonochromeColors.Graphite)
+                    ) {
+                        AsyncImage(
+                            model = video.thumbnailUrl,
+                            contentDescription = video.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        val badge = if (video.isLive) "LIVE" else Formatters.formatDuration(video.durationSeconds)
+                        if (badge.isNotBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(6.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(if (video.isLive) MonochromeColors.LiveAccent else Color(0xCC000000))
+                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                            ) {
+                                Text(
+                                    text = badge,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        color = Color.White,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                )
+                            }
+                        }
+                    }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = video.title,
@@ -1771,7 +1794,7 @@ private fun VideoDetailsBody(
             if (activeVideo.relatedVideos.isNotEmpty()) {
                 item(key = "related_header") {
                     Text(
-                        text = "Maybe you like that",
+                        text = "Up Next",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                     )

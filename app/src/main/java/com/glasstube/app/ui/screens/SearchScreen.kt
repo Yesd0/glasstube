@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -156,66 +157,38 @@ fun SearchScreen(
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            // Concept Explore Top Bar: <  Explore  ⋮
+            // Pure YouTube-modern Search Top Bar matching Photo 12.09.37.jpg: <  (Search YouTube)  [Filter]
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                IconButton(onClick = onClose) {
+                IconButton(onClick = onClose, modifier = Modifier.size(38.dp)) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = "Back",
                         tint = MonochromeColors.PureLight
                     )
                 }
-                Text(
-                    text = "Explore",
-                    style = MaterialTheme.typography.titleLarge
-                )
-                IconButton(onClick = { showFilterDialog = true }) {
-                    Icon(
-                        imageVector = Icons.Rounded.MoreVert,
-                        contentDescription = "Filters",
-                        tint = if (hasActiveFilter) MonochromeColors.LiveAccent else MonochromeColors.PureLight
-                    )
-                }
-            }
 
-            // Rounded outlined Search input + square outlined filter button
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .height(46.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(MonochromeColors.Obsidian)
-                        .border(1.dp, MonochromeColors.BorderHairline, RoundedCornerShape(14.dp))
-                        .padding(horizontal = 14.dp),
+                        .height(42.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(MonochromeColors.Smoke)
+                        .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = null,
-                        tint = MonochromeColors.Silver,
-                        modifier = Modifier.size(19.dp)
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
                     Box(
                         modifier = Modifier.weight(1f),
                         contentAlignment = Alignment.CenterStart
                     ) {
                         if (state.query.isEmpty()) {
                             Text(
-                                text = "Search",
+                                text = "Search YouTube",
                                 style = MaterialTheme.typography.bodyLarge.copy(color = MonochromeColors.Silver)
                             )
                         }
@@ -224,7 +197,7 @@ fun SearchScreen(
                             onValueChange = onQueryChange,
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodyLarge.copy(color = MonochromeColors.PureLight),
-                            cursorBrush = SolidColor(MonochromeColors.LiveAccent),
+                            cursorBrush = SolidColor(MonochromeColors.PureLight),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                             keyboardActions = KeyboardActions(
                                 onSearch = {
@@ -248,7 +221,7 @@ fun SearchScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Close,
                                 contentDescription = "Clear",
-                                tint = MonochromeColors.Silver,
+                                tint = MonochromeColors.PureLight,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -257,21 +230,16 @@ fun SearchScreen(
 
                 Box(
                     modifier = Modifier
-                        .size(46.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(if (hasActiveFilter) MonochromeColors.LiveAccent else MonochromeColors.Obsidian)
-                        .border(
-                            1.dp,
-                            if (hasActiveFilter) MonochromeColors.LiveAccent else MonochromeColors.BorderHairline,
-                            RoundedCornerShape(14.dp)
-                        )
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(if (hasActiveFilter) MonochromeColors.SoftIcePill else MonochromeColors.Smoke)
                         .clickable { showFilterDialog = true },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Tune,
-                        contentDescription = "Search Filters",
-                        tint = MonochromeColors.PureLight,
+                        contentDescription = "Filters & Region",
+                        tint = if (hasActiveFilter) MonochromeColors.Obsidian else MonochromeColors.PureLight,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -505,10 +473,11 @@ fun SearchScreen(
                     }
 
                     items(state.videos, key = { "search_video_${it.url}" }) { video ->
-                        CompactVideoRow(
+                        VideoFeedCard(
                             video = video,
                             onClick = { onVideoClick(video.url) },
-                            onMoreClick = onSaveToPlaylist?.let { cb -> { cb(video) } }
+                            onChannelClick = { onChannelClick(video.channelUrl) },
+                            onSaveToPlaylist = onSaveToPlaylist?.let { cb -> { cb(video) } }
                         )
                     }
 
